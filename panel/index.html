@@ -481,7 +481,7 @@ async function approveHuman(){
     const data=await signedAuthorityCommand('APPROVE',suggestedTask);
     saveRunState(data);render(data);
   }catch(e){
-    if(!refreshed)hideFlow();
+    if(!refreshed&&document.getElementById('authorityKeyCard').classList.contains('hidden'))hideFlow();
     setVisible('errorCard',true);
     document.getElementById('errorText').textContent=e.message||'Onay kaydedilemedi.';
   }finally{
