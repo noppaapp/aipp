@@ -46,7 +46,7 @@ def test_authority_requires_exact_task_and_proposal(monkeypatch, tmp_path):
     private_key = keypair(monkeypatch)
     current = task()
     log = tmp_path / "AUTHORITY_LOG.md"
-    log.write_text("# AUTHORITY_LOG\\n" + signed_row(current, "APPROVED", private_key), encoding="utf-8")
+    log.write_text("# AUTHORITY_LOG\n" + signed_row(current, "APPROVED", private_key), encoding="utf-8")
     assert is_approved(log, current)
 
 
