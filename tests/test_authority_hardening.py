@@ -58,7 +58,7 @@ def test_changed_payload_cannot_use_old_approval(monkeypatch):
     original = gh_task()
     changed = gh_task(content="malicious")
     signed = signer.sign(proposal_id(original), "GH-001", "APPROVED", "alice")
-    assert not is_approved(signed + "\\n", changed)
+    assert not is_approved(signed + "\n", changed)
 
 
 def test_execute_halts_after_payload_mutation(monkeypatch):
@@ -189,7 +189,7 @@ def test_signed_completion_approval_is_verified(monkeypatch):
     task = gh_task()
     task["proposal_id"] = proposal_id(task)
     signed = signer.sign(task["proposal_id"], "GH-001", "COMPLETED", "alice")
-    assert is_completion_approved(signed + "\\n", task)
+    assert is_completion_approved(signed + "\n", task)
     assert not is_completion_approved(row(task["proposal_id"], "GH-001", "COMPLETED"), task)
 
 
@@ -200,4 +200,4 @@ def test_forged_signed_completion_is_rejected(monkeypatch):
     task["proposal_id"] = proposal_id(task)
     keypair(monkeypatch)
     forged = signer.sign(task["proposal_id"], "GH-001", "COMPLETED", "mallory")
-    assert not is_completion_approved(forged + "\\n", task)
+    assert not is_completion_approved(forged + "\n", task)
