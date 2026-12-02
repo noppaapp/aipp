@@ -4,7 +4,12 @@ import os
 import subprocess
 import sys
 
-from aipp_authority import proposal_id
+from datetime import datetime, timezone
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from aipp_authority import proposal_id, signing_message
 
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
@@ -43,6 +48,10 @@ def test_session_restart_does_not_restore_ephemeral_authority_state(tmp_path, mo
     assert first_state["authority_gate"]["pending_approval"] == "SESSION-001"
     assert not (tmp_path / "aipp_state.json").exists()
 
+    public_key = Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", base64.b64encode(public_key).decode("ascii"))
     second = run("APPROVE", tmp_path, "SESSION-001", check=False)
     assert second.returncode != 0
     assert "Canonical Authority Gate approval not found" in second.stderr
@@ -78,10 +87,17 @@ def test_runner_continuation_consumes_canonical_approval(tmp_path, monkeypatch):
         "status": "FUTURE",
         "dependency_reason": "-",
     }
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", base64.b64encode(public_key).decode("ascii"))
+    timestamp = datetime.now(timezone.utc).isoformat()
+    approver = "test-operator"
+    signature = base64.b64encode(key.sign(
+        signing_message(proposal_id(task), "SESSION-001", "APPROVED", timestamp, approver)
+    )).decode("ascii")
     approval = (
-        "| Proposal ID | Task ID | Decision | Timestamp |\n"
-        "| :--- | :--- | :--- | :--- |\n"
-        f"| {proposal_id(task)} | SESSION-001 | APPROVED | 2026-08-27T00:00:00Z |\n"
+        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\\n"
+        f"| {proposal_id(task)} | SESSION-001 | APPROVED | {timestamp} | {approver} | {signature} |\\n"
     )
     previous = os.environ.get("AIPP_AUTHORITY_LOG_B64")
     os.environ["AIPP_AUTHORITY_LOG_B64"] = base64.b64encode(approval.encode("utf-8")).decode("ascii")
