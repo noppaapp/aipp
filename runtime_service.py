@@ -31,6 +31,7 @@ from project_intelligence import (
     build_project_boot_structure_review_proposal,
 )
 from project_intelligence_ai import analyze_with_ai
+from aipp_authority import proposal_id, signing_message, verify_signature
 
 app = Flask(__name__)
 ROOT = Path(__file__).resolve().parent
@@ -771,13 +772,38 @@ def _execute_run(body):
                     ),
                     "oauth_client_fingerprint": _oauth_client_fingerprint(),
                 }), 409
+            pubkey = os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip()
+            if not pubkey:
+                raise RuntimeError("HALT: AIPP_AUTHORITY_PUBKEY is not configured. Unsigned approval is disabled.")
+            approver = str(body.get("approver") or "").strip()
+            timestamp = str(body.get("timestamp") or "").strip()
+            signature = str(body.get("signature") or "").strip()
+            pid = proposal_id(approved_task)
+            if not (approver and timestamp and signature):
+                from datetime import datetime, timezone
+                timestamp = datetime.now(timezone.utc).isoformat()
+                approver = "operator"
+                message = signing_message(pid, task, "APPROVED", timestamp, approver).decode("utf-8")
+                return jsonify({
+                    "ok": False,
+                    "error": "Signed human approval is required.",
+                    "authority_challenge": {
+                        "proposal_id": pid, "task_id": task, "decision": "APPROVED",
+                        "timestamp": timestamp, "approver": approver, "message": message,
+                    },
+                }), 428
             from datetime import datetime, timezone
-            if os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip():
-                # Signed-approval mode: the runtime must NOT write approvals.
-                # A human appends a row signed offline; the runner verifies it.
-                pass
-            else:
-                write_authority_approval(token, folder_id, approved_task, datetime.now(timezone.utc).isoformat())
+            try:
+                signed_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                age_seconds = abs((datetime.now(timezone.utc) - signed_at).total_seconds())
+            except (TypeError, ValueError):
+                raise RuntimeError("HALT: approval timestamp is invalid")
+            if signed_at.tzinfo is None or age_seconds > 600:
+                raise RuntimeError("HALT: approval signature challenge expired")
+            message = signing_message(pid, task, "APPROVED", timestamp, approver)
+            if not verify_signature(pubkey, message, signature):
+                raise RuntimeError("HALT: invalid human approval signature")
+            write_authority_approval(token, folder_id, approved_task, timestamp, approver, signature)
             authority_info = find_authority_log(token, folder_id)
             if authority_info:
                 authority_override = read_file_text(token, authority_info)
@@ -799,10 +825,9 @@ def _execute_run(body):
             reuse = command in {"REQUEST_APPROVAL", "APPROVE", "EXECUTE", "VERIFY", "CONTINUE", "COMPLETE"}
             include_ai = command == "BAŞLA"
             if command == "COMPLETE":
-                if os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip():
-                    raise RuntimeError(
-                        "HALT: signed-authority mode is enabled. Add a signed COMPLETED decision to AUTHORITY_LOG.md before finalizing."
-                    )
+                pubkey = os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip()
+                if not pubkey:
+                    raise RuntimeError("HALT: AIPP_AUTHORITY_PUBKEY is not configured. Unsigned completion is disabled.")
                 token = get_access_token()
                 folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
                 if not folder_id:
@@ -815,9 +840,38 @@ def _execute_run(body):
                     raise RuntimeError("HALT: completion target is not the current active task")
                 if str(current_task.get("status", "")).upper() != "VERIFIED":
                     raise RuntimeError("HALT: only a VERIFIED task can receive completion approval")
+                pid = str(current_task.get("proposal_id") or "").strip()
+                if not pid:
+                    raise RuntimeError("HALT: completion target has no original proposal ID")
+                approver = str(body.get("approver") or "").strip()
+                timestamp = str(body.get("timestamp") or "").strip()
+                signature = str(body.get("signature") or "").strip()
+                if not (approver and timestamp and signature):
+                    from datetime import datetime, timezone
+                    timestamp = datetime.now(timezone.utc).isoformat()
+                    approver = "operator"
+                    message = signing_message(pid, task, "COMPLETED", timestamp, approver).decode("utf-8")
+                    return jsonify({
+                        "ok": False,
+                        "error": "Signed completion approval is required.",
+                        "authority_challenge": {
+                            "proposal_id": pid, "task_id": task, "decision": "COMPLETED",
+                            "timestamp": timestamp, "approver": approver, "message": message,
+                        },
+                    }), 428
                 from datetime import datetime, timezone
+                try:
+                    signed_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                    age_seconds = abs((datetime.now(timezone.utc) - signed_at).total_seconds())
+                except (TypeError, ValueError):
+                    raise RuntimeError("HALT: completion timestamp is invalid")
+                if signed_at.tzinfo is None or age_seconds > 600:
+                    raise RuntimeError("HALT: completion signature challenge expired")
+                message = signing_message(pid, task, "COMPLETED", timestamp, approver)
+                if not verify_signature(pubkey, message, signature):
+                    raise RuntimeError("HALT: invalid human completion signature")
                 authority_override = write_completion_approval(
-                    token, folder_id, current_task, datetime.now(timezone.utc).isoformat()
+                    token, folder_id, current_task, timestamp, approver, signature
                 )
             code, payload, stdout, stderr = _run_aipp(
                 command, task, max_attempts, include_ai=include_ai,

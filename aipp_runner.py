@@ -651,6 +651,9 @@ def main():
     validate_workspace()
     state = load_state()
     command = args.command.upper()
+    if command in {"APPROVE", "EXECUTE", "EXECUTE_APPROVED", "CONTINUE", "COMPLETE"}:
+        if not os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip():
+            raise RuntimeError("HALT: AIPP_AUTHORITY_PUBKEY is required. Unsigned authority decisions are disabled.")
     if command == "BAŞLA":
         state = initialize_state(state, ".")
     elif command == "REQUEST_APPROVAL":

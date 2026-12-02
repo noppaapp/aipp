@@ -59,18 +59,25 @@ def signing_message(proposal, task_id, decision, timestamp, approver):
     return f"{proposal}|{task_id}|{decision}|{timestamp}|{approver}".encode("utf-8")
 
 
-def _verify_signature(pubkey_b64, message, signature_b64):
+def verify_signature(pubkey_b64, message, signature_b64):
+    """Verify a detached Ed25519 signature against the configured public key."""
     try:
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as exc:
         raise AuthoritySignatureError("HALT: AIPP_AUTHORITY_PUBKEY is set but cryptography is not installed") from exc
     try:
-        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(pubkey_b64))
-        key.verify(base64.b64decode(signature_b64), message)
+        key_bytes = base64.b64decode(pubkey_b64, validate=True)
+        signature = base64.b64decode(signature_b64, validate=True)
+        key = Ed25519PublicKey.from_public_bytes(key_bytes)
+        key.verify(signature, message)
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False
+
+
+# Backward-compatible private alias for existing callers.
+_verify_signature = verify_signature
 
 
 def proposal_id(task):
@@ -88,6 +95,9 @@ def proposal_id(task):
 def parse_authority_log_text(text, pubkey=None):
     """Parse canonical Authority Log decisions; optionally require Ed25519 signatures."""
     pubkey = os.environ.get(PUBKEY_ENV, "").strip() if pubkey is None else pubkey
+    # No configured public key means no authority decision can be trusted.
+    if not pubkey:
+        return []
     rows = []
     for line in (text or "").splitlines():
         if not line.startswith("|"):
