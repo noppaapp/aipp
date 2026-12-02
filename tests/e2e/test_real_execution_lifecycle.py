@@ -16,21 +16,21 @@ def authority_text(pid, task_id, private_key):
         signing_message(pid, task_id, "APPROVED", timestamp, approver)
     )).decode("ascii")
     return (
-        "# AUTHORITY_LOG\\n\\n"
-        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\\n"
-        f"| {pid} | {task_id} | APPROVED | {timestamp} | {approver} | {signature} |\\n"
+        "# AUTHORITY_LOG\n\n"
+        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\n"
+        f"| {pid} | {task_id} | APPROVED | {timestamp} | {approver} | {signature} |\n"
     )
 
 
 def test_real_execution_lifecycle_is_deterministic_and_ephemeral(tmp_path, monkeypatch):
-    (tmp_path / "AIPP.md").write_text("# AIPP\\n", encoding="utf-8")
+    (tmp_path / "AIPP.md").write_text("# AIPP\n", encoding="utf-8")
     (tmp_path / "PROJECT_BOOT.md").write_text(
-        "# PROJECT_BOOT: AIPP\\n\\n"
-        "**Workspace Status:** ACTIVE\\n"
-        "**Active State:** [READY]\\n\\n"
-        "| Task ID | Task Description | Status | Dependency / Reason |\\n"
-        "| :--- | :--- | :--- | :--- |\\n"
-        "| **EXECUTION-001** | `Real execution lifecycle proof` | `FUTURE` | - |\\n",
+        "# PROJECT_BOOT: AIPP\n\n"
+        "**Workspace Status:** ACTIVE\n"
+        "**Active State:** [READY]\n\n"
+        "| Task ID | Task Description | Status | Dependency / Reason |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| **EXECUTION-001** | `Real execution lifecycle proof` | `FUTURE` | - |\n",
         encoding="utf-8",
     )
 
