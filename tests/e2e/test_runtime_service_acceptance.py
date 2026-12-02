@@ -15,12 +15,12 @@ ROOT = Path(runtime_service.__file__).resolve().parent
 ARTIFACT = ROOT / "artifacts" / "TASK-10-execution.json"
 
 BOOT = (
-    "# PROJECT_BOOT: Demo\\n\\n"
-    "**Workspace Status:** ACTIVE\\n"
-    "**Active State:** [READY]\\n\\n"
-    "| Task ID | Task Description | Status | Dependency / Reason |\\n"
-    "| :--- | :--- | :--- | :--- |\\n"
-    "| **TASK-10** | Fix docs typo | **FUTURE** | - |\\n"
+    "# PROJECT_BOOT: Demo\n\n"
+    "**Workspace Status:** ACTIVE\n"
+    "**Active State:** [READY]\n\n"
+    "| Task ID | Task Description | Status | Dependency / Reason |\n"
+    "| :--- | :--- | :--- | :--- |\n"
+    "| **TASK-10** | Fix docs typo | **FUTURE** | - |\n"
 )
 
 
@@ -29,7 +29,7 @@ def service(tmp_path, monkeypatch):
     drive = FakeDrive().install(monkeypatch)
     drive.add("PROJECT_BOOT.md", BOOT)
     sub = drive.folder("proje-a")
-    drive.add("notlar.md", "# Notlar\\nBu bir referans notudur.\\n", parent=sub)
+    drive.add("notlar.md", "# Notlar\nBu bir referans notudur.\n", parent=sub)
     monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "test-runtime-token")
     monkeypatch.delenv("AIPP_AUTHORITY_PUBKEY", raising=False)
     monkeypatch.setattr(runtime_service, "SESSION_STATE_PATH", tmp_path / "session.json")
