@@ -96,8 +96,8 @@ def test_runner_continuation_consumes_canonical_approval(tmp_path, monkeypatch):
         signing_message(proposal_id(task), "SESSION-001", "APPROVED", timestamp, approver)
     )).decode("ascii")
     approval = (
-        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\\n"
-        f"| {proposal_id(task)} | SESSION-001 | APPROVED | {timestamp} | {approver} | {signature} |\\n"
+        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\n"
+        f"| {proposal_id(task)} | SESSION-001 | APPROVED | {timestamp} | {approver} | {signature} |\n"
     )
     previous = os.environ.get("AIPP_AUTHORITY_LOG_B64")
     os.environ["AIPP_AUTHORITY_LOG_B64"] = base64.b64encode(approval.encode("utf-8")).decode("ascii")
