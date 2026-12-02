@@ -444,7 +444,7 @@ async function signedAuthorityCommand(command,task){
       throw new Error('İmzalı onay için özel anahtar dosyanı seç. Anahtar dosyası sunucuya gönderilmez.');
     }
     const pem=await keyFile.text();
-    const encoded=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g,'');
+    const encoded=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,'');
     if(!encoded)throw new Error('Özel anahtar dosyası okunamadı.');
     const binary=atob(encoded);
     const der=Uint8Array.from(binary,ch=>ch.charCodeAt(0));
