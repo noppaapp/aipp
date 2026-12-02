@@ -74,3 +74,45 @@ def test_approval_does_not_authorize_completion():
     current["proposal_id"] = pid
     current["status"] = "VERIFIED"
     assert not is_completion_approved(authority_text(pid), current)
+
+
+def test_signed_authority_requires_valid_ed25519_signature(monkeypatch):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from aipp_authority import signing_message
+
+    current = task()
+    pid = proposal_id(current)
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    timestamp = "2026-12-02T12:00:00+00:00"
+    approver = "operator"
+    message = signing_message(pid, current["id"], "APPROVED", timestamp, approver)
+    signature = base64.b64encode(private_key.sign(message)).decode("ascii")
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", base64.b64encode(public_key).decode("ascii"))
+    signed_log = (
+        "# AUTHORITY_LOG\\n"
+        "| Proposal ID | Task ID | Decision | Timestamp | Approver | Signature |\\n"
+        f"| {pid} | TASK-01 | APPROVED | {timestamp} | {approver} | {signature} |\\n"
+    )
+    assert is_approved(signed_log, current)
+    assert not is_approved(signed_log.replace(signature, "invalid"), current)
+
+
+def test_unsigned_authority_row_is_rejected_when_public_key_is_configured(monkeypatch):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    current = task()
+    pid = proposal_id(current)
+    public_key = Ed25519PrivateKey.generate().public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", base64.b64encode(public_key).decode("ascii"))
+    assert not is_approved(authority_text(pid), current)
