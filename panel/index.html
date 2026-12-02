@@ -42,6 +42,13 @@ input{width:100%;padding:13px;border:1px solid var(--line);border-radius:11px;ba
 <div class="pill" id="runtime">BAĞLANIYOR</div>
 </header>
 
+<section class="card hidden" id="authorityKeyCard">
+  <div class="eyebrow">GÜVENLİ ONAY</div>
+  <div class="proposal-title">İmzalama anahtarı gerekli</div>
+  <div class="small" style="margin-top:8px">Özel anahtar bu tarayıcıda kullanılır ve AIPP sunucusuna gönderilmez. Anahtar dosyan yoksa <a href="/authority-setup.html" target="_blank" rel="noopener">buradan yeni anahtar oluştur</a>.</div>
+  <input id="authorityPrivateKey" type="file" accept=".pem,.txt">
+</section>
+
 <section class="card hero">
 <div class="eyebrow">ŞU AN</div>
 <div class="state" id="status">HAZIR</div>
@@ -424,6 +431,42 @@ async function requestApproval(){
     if(b){b.disabled=false;b.textContent='KARARIMI SUN'}
   }
 }
+async function signedAuthorityCommand(command,task){
+  const send=async payload=>{
+    const response=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify(payload)});
+    return {response,data:await response.json()};
+  };
+  let {response,data}=await send({command,task});
+  if(response.status===428&&data.authority_challenge){
+    const keyFile=document.getElementById('authorityPrivateKey')?.files?.[0];
+    if(!keyFile){
+      setVisible('authorityKeyCard',true);
+      throw new Error('İmzalı onay için özel anahtar dosyanı seç. Anahtar dosyası sunucuya gönderilmez.');
+    }
+    const pem=await keyFile.text();
+    const encoded=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g,'');
+    if(!encoded)throw new Error('Özel anahtar dosyası okunamadı.');
+    const binary=atob(encoded);
+    const der=Uint8Array.from(binary,ch=>ch.charCodeAt(0));
+    let privateKey;
+    try{
+      privateKey=await crypto.subtle.importKey('pkcs8',der,{name:'Ed25519'},false,['sign']);
+    }catch(_){
+      throw new Error('Anahtar dosyası geçersiz. Kurulum sayfasından oluşturulan .pem dosyasını seç.');
+    }
+    const signed=await crypto.subtle.sign({name:'Ed25519'},privateKey,new TextEncoder().encode(data.authority_challenge.message));
+    const signature=btoa(String.fromCharCode(...new Uint8Array(signed)));
+    ({response,data}=await send({
+      command,task,
+      approver:data.authority_challenge.approver,
+      timestamp:data.authority_challenge.timestamp,
+      signature
+    }));
+  }
+  if(!response.ok)throw new Error(data.error||'İmzalı karar kaydedilemedi.');
+  setVisible('authorityKeyCard',false);
+  return data;
+}
 async function approveHuman(){
   if(isReviewOnlyProposal(currentProposal)){showReview();return;}
   if(!suggestedTask)return;
@@ -435,12 +478,7 @@ async function approveHuman(){
   let refreshed=false;
   if(b){b.disabled=true;b.textContent='KAYDEDİLİYOR...'}
   try{
-    const r=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify({command:'APPROVE',task:suggestedTask})});
-    const data=await r.json();
-    if(!r.ok){
-      if(data.refreshed&&data.result?.task_lifecycle){saveRunState(data);render(data);refreshed=true}
-      throw new Error(data.error||'Onay kaydedilemedi.');
-    }
+    const data=await signedAuthorityCommand('APPROVE',suggestedTask);
     saveRunState(data);render(data);
   }catch(e){
     if(!refreshed)hideFlow();
@@ -462,9 +500,7 @@ async function completeHuman(){
   }
   const b=document.getElementById('completeBtn');b.disabled=true;b.textContent='TAMAMLANIYOR...';
   try{
-    const r=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify({command:'COMPLETE',task:task.id})});
-    const data=await r.json();
-    if(!r.ok)throw new Error(data.error||'Tamamlama kaydedilemedi.');
+    const data=await signedAuthorityCommand('COMPLETE',task.id);
     saveRunState(data);render(data);
   }catch(e){
     setVisible('errorCard',true);document.getElementById('errorText').textContent=e.message||'Tamamlama kaydedilemedi.';
