@@ -95,6 +95,9 @@ def proposal_id(task):
 def parse_authority_log_text(text, pubkey=None):
     """Parse canonical Authority Log decisions; optionally require Ed25519 signatures."""
     pubkey = os.environ.get(PUBKEY_ENV, "").strip() if pubkey is None else pubkey
+    # No configured public key means no authority decision can be trusted.
+    if not pubkey:
+        return []
     rows = []
     for line in (text or "").splitlines():
         if not line.startswith("|"):
