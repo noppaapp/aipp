@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIPP — Güvenli Onay Anahtarı</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0b1118;color:#f4f6f8}
+body{max-width:760px;margin:40px auto;padding:0 18px}
+.card{background:#121c27;border:1px solid #293747;border-radius:16px;padding:24px;margin:18px 0}
+h1{font-size:26px;margin:0 0 8px}.muted{color:#aab5c1;line-height:1.6}
+button{background:#f3652d;color:white;border:0;border-radius:10px;padding:13px 18px;font-weight:800;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+textarea{width:100%;min-height:95px;box-sizing:border-box;background:#0b1118;color:#dbe5ef;border:1px solid #344252;border-radius:9px;padding:12px;overflow-wrap:anywhere}
+.hidden{display:none}.warning{border-left:3px solid #f3a34f;padding-left:12px}
+</style>
+</head>
+<body>
+<h1>AIPP — Güvenli Onay Anahtarı</h1>
+<p class="muted">Bu sayfa Ed25519 anahtar çiftini doğrudan tarayıcında üretir. Özel anahtar AIPP sunucusuna gönderilmez.</p>
+<section class="card">
+  <h2>1. Anahtar çiftini oluştur</h2>
+  <p class="muted">Özel anahtar dosyası yalnızca bir kez indirilecektir. Güvenli bir yerde sakla; kaybedersen yeni anahtar üretip Render ayarını güncellemen gerekir.</p>
+  <button id="generate" type="button">ANAHTAR OLUŞTUR</button>
+  <p id="status" class="muted" role="status"></p>
+</section>
+<section class="card hidden" id="result">
+  <h2>2. Özel anahtarı sakla</h2>
+  <p class="muted warning">Bu dosya gizlidir. Kimseyle paylaşma ve GitHub'a yükleme. AIPP panelinde onay verirken dosyayı seçmen gerekecek.</p>
+  <button id="download" type="button">ÖZEL ANAHTAR DOSYASINI İNDİR</button>
+  <h2>3. Açık anahtarı Render'a ekle</h2>
+  <p class="muted">Render → <b>aipp-standalone-runtime</b> → Environment bölümünde <b>AIPP_AUTHORITY_PUBKEY</b> adında değişken oluştur. Aşağıdaki değeri gir ve servisi yeniden başlat.</p>
+  <textarea id="publicKey" readonly></textarea>
+  <button id="copy" type="button">AÇIK ANAHTARI KOPYALA</button>
+  <p class="muted">Açık anahtar gizli değildir. Yalnızca bu değeri Render'a ekle; özel anahtar dosyasını oraya koyma.</p>
+</section>
+<script>
+let privatePem='';
+const toBase64=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer)));
+document.getElementById('generate').addEventListener('click',async()=>{
+  const button=document.getElementById('generate');
+  const status=document.getElementById('status');
+  button.disabled=true;status.textContent='Anahtar çifti oluşturuluyor...';
+  try{
+    if(!crypto?.subtle)throw new Error('Güvenli tarayıcı bağlantısı gerekli. HTTPS üzerinden aç.');
+    const pair=await crypto.subtle.generateKey({name:'Ed25519'},true,['sign','verify']);
+    const privateDer=await crypto.subtle.exportKey('pkcs8',pair.privateKey);
+    const publicRaw=await crypto.subtle.exportKey('raw',pair.publicKey);
+    const privateBase64=toBase64(privateDer);
+    privatePem='-----BEGIN PRIVATE KEY-----\n'+privateBase64.match(/.{1,64}/g).join('\n')+'\n-----END PRIVATE KEY-----\n';
+    document.getElementById('publicKey').value=toBase64(publicRaw);
+    document.getElementById('result').classList.remove('hidden');
+    status.textContent='Anahtar çifti bu tarayıcıda oluşturuldu. Şimdi özel anahtar dosyasını indir.';
+  }catch(error){
+    status.textContent='Anahtar oluşturulamadı: '+(error.message||String(error));
+  }finally{button.disabled=false}
+});
+document.getElementById('download').addEventListener('click',()=>{
+  if(!privatePem)return;
+  const url=URL.createObjectURL(new Blob([privatePem],{type:'application/x-pem-file'}));
+  const link=document.createElement('a');link.href=url;link.download='aipp-authority-private-key.pem';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+document.getElementById('copy').addEventListener('click',async()=>{
+  const value=document.getElementById('publicKey').value;
+  try{await navigator.clipboard.writeText(value);document.getElementById('copy').textContent='KOPYALANDI';}
+  catch(_){document.getElementById('publicKey').select();document.execCommand('copy');}
+});
+</script>
+</body>
+</html>
