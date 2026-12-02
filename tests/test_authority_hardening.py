@@ -52,17 +52,23 @@ def test_legacy_tasks_keep_legacy_id():
     assert proposal_id(legacy) == proposal_id(dict(legacy, unrelated="ignored"))
 
 
-def test_changed_payload_cannot_use_old_approval():
+def test_changed_payload_cannot_use_old_approval(monkeypatch):
+    pub = keypair(monkeypatch)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", pub)
     original = gh_task()
     changed = gh_task(content="malicious")
-    assert not is_approved(row(proposal_id(original), "GH-001"), changed)
+    signed = signer.sign(proposal_id(original), "GH-001", "APPROVED", "alice")
+    assert not is_approved(signed + "\\n", changed)
 
 
-def test_execute_halts_after_payload_mutation():
+def test_execute_halts_after_payload_mutation(monkeypatch):
+    pub = keypair(monkeypatch)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", pub)
     task = gh_task()
     state = state_with(task)
     state = aipp_runner.request_approval(state, "GH-001")
-    state = aipp_runner.approve_task(state, "GH-001", row(proposal_id(task), "GH-001"))
+    signed = signer.sign(proposal_id(task), "GH-001", "APPROVED", "alice")
+    state = aipp_runner.approve_task(state, "GH-001", signed)
     state["task_lifecycle"]["NOW"]["target_content"] = "swapped"
     with pytest.raises(RuntimeError, match="binding digest mismatch"):
         aipp_runner.execute_task(state, ".")
@@ -94,11 +100,14 @@ def test_forged_signature_is_rejected(monkeypatch):
 
 
 def test_completion_gate_requires_completed_decision(monkeypatch):
+    pub = keypair(monkeypatch)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", pub)
     monkeypatch.setenv("AIPP_REQUIRE_COMPLETION_GATE", "1")
     task = {"id": "T-1", "title": "plain", "status": "FUTURE", "dependency_reason": "-"}
     state = state_with(task)
     state = aipp_runner.request_approval(state, "T-1")
-    state = aipp_runner.approve_task(state, "T-1", row(proposal_id(task), "T-1"))
+    signed = signer.sign(proposal_id(task), "T-1", "APPROVED", "alice")
+    state = aipp_runner.approve_task(state, "T-1", signed)
     # No external action: execution produces the local artifact.
     state = aipp_runner.execute_task(state, ".")
     state = aipp_runner.verify_task(state, ".")
@@ -136,21 +145,27 @@ def test_local_only_task_is_labelled_and_verifiable(tmp_path):
 
 
 def test_completion_approval_completes_verified_task(monkeypatch):
+    pub = keypair(monkeypatch)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", pub)
     monkeypatch.setenv("AIPP_REQUIRE_COMPLETION_GATE", "1")
     task = {"id": "T-2", "title": "complete", "status": "FUTURE", "dependency_reason": "-"}
     state = state_with(task)
     state = aipp_runner.request_approval(state, "T-2")
-    state = aipp_runner.approve_task(state, "T-2", row(proposal_id(task), "T-2"))
+    signed = signer.sign(proposal_id(task), "T-2", "APPROVED", "alice")
+    state = aipp_runner.approve_task(state, "T-2", signed)
     state = aipp_runner.execute_task(state, ".")
     state = aipp_runner.verify_task(state, ".")
     pid = state["task_lifecycle"]["NOW"]["proposal_id"]
-    state = aipp_runner.complete_task(state, "T-2", row(pid, "T-2", "COMPLETED"))
+    completed = signer.sign(pid, "T-2", "COMPLETED", "alice")
+    state = aipp_runner.complete_task(state, "T-2", completed)
     assert state["status"] == "COMPLETED"
     assert state["task_lifecycle"]["NOW"] is None
     assert state["task_lifecycle"]["COMPLETED"][-1]["id"] == "T-2"
 
 
 def test_completion_approval_cannot_survive_payload_mutation(monkeypatch):
+    pub = keypair(monkeypatch)
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", pub)
     monkeypatch.setenv("AIPP_REQUIRE_COMPLETION_GATE", "1")
     task = {
         "id": "T-3", "title": "complete", "status": "FUTURE", "dependency_reason": "-",
@@ -158,13 +173,14 @@ def test_completion_approval_cannot_survive_payload_mutation(monkeypatch):
     }
     state = state_with(task)
     state = aipp_runner.request_approval(state, "T-3")
-    state = aipp_runner.approve_task(state, "T-3", row(proposal_id(task), "T-3"))
+    approved = signer.sign(proposal_id(task), "T-3", "APPROVED", "alice")
+    state = aipp_runner.approve_task(state, "T-3", approved)
     state = aipp_runner.execute_task(state, ".")
     state = aipp_runner.verify_task(state, ".")
     state["task_lifecycle"]["NOW"]["target_content"] = "changed after verification"
     pid = state["task_lifecycle"]["NOW"]["proposal_id"]
     with pytest.raises(RuntimeError, match="binding digest mismatch"):
-        aipp_runner.complete_task(state, "T-3", row(pid, "T-3", "COMPLETED"))
+        aipp_runner.complete_task(state, "T-3", signer.sign(pid, "T-3", "COMPLETED", "alice"))
 
 
 def test_signed_completion_approval_is_verified(monkeypatch):
