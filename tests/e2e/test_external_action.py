@@ -32,14 +32,13 @@ def test_runner_executes_real_external_github_action(tmp_path):
 
     key = Ed25519PrivateKey.generate()
     public_key = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    private_key = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
     timestamp = datetime.now(timezone.utc).isoformat()
     signature = base64.b64encode(key.sign(signing_message(
         proposal_id(task), task["id"], "APPROVED", timestamp, "ci-operator"
     ))).decode("ascii")
     approval = (
-        "# AUTHORITY_LOG\\n"
-        f"| {proposal_id(task)} | {task['id']} | APPROVED | {timestamp} | ci-operator | {signature} |\\n"
+        "# AUTHORITY_LOG\n"
+        f"| {proposal_id(task)} | {task['id']} | APPROVED | {timestamp} | ci-operator | {signature} |\n"
     )
     env = os.environ.copy()
     env["AIPP_AUTHORITY_LOG_B64"] = base64.b64encode(approval.encode("utf-8")).decode("ascii")
