@@ -353,13 +353,13 @@ def _read_docx(raw):
                 if node.tag == namespace + "t":
                     parts.append(node.text or "")
                 elif node.tag == namespace + "tab":
-                    parts.append("\\t")
+                    parts.append(chr(9))
                 elif node.tag == namespace + "br":
-                    parts.append("\\n")
+                    parts.append(chr(10))
             value = "".join(parts).strip()
             if value:
                 paragraphs.append(value)
-        return "\\n".join(paragraphs) if paragraphs else None
+        return chr(10).join(paragraphs) if paragraphs else None
     except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError):
         return None
 
