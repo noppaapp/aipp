@@ -66,6 +66,7 @@ def _task_prompt(task):
 def _openai_compatible_execute(api_key, base_url, model_name, task, extra_headers=None):
     if not api_key:
         raise ProviderError("AI provider API key is missing")
+    is_gpt_oss = str(model_name).startswith("openai/gpt-oss-")
     payload = {
         "model": model_name,
         "messages": [],
@@ -73,9 +74,21 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
         "max_tokens": int(task.get("max_output_tokens", 4096)),
     }
     system = str(task.get("system") or "")
-    if system:
+    prompt = _task_prompt(task)
+    if is_gpt_oss:
+        # Groq GPT-OSS uses max_completion_tokens and includes reasoning by
+        # default. Suppress reasoning so AIPP consumes only the final answer.
+        payload["max_completion_tokens"] = payload.pop("max_tokens")
+        payload["include_reasoning"] = False
+        effort = task.get("reasoning_effort")
+        if effort in {"low", "medium", "high"}:
+            payload["reasoning_effort"] = effort
+        # Groq recommends putting instructions in the user message for GPT-OSS.
+        if system:
+            prompt = f"{system}\\n\\n{prompt}"
+    elif system:
         payload["messages"].append({"role": "system", "content": system})
-    payload["messages"].append({"role": "user", "content": _task_prompt(task)})
+    payload["messages"].append({"role": "user", "content": prompt})
     if task.get("json_output"):
         payload["response_format"] = {"type": "json_object"}
     headers = {"Authorization": f"Bearer {api_key}"}
@@ -88,7 +101,6 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
     if not isinstance(text, str) or not text.strip():
         raise ProviderError("AI provider returned empty message text")
     return json.loads(text) if task.get("json_output") else text
-
 
 class GeminiAdapter:
     """REST adapter for Gemini generateContent."""
