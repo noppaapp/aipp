@@ -2,6 +2,7 @@ import io
 import os
 import re
 import zipfile
+import xml.etree.ElementTree as ET
 import base64
 import copy
 import json
@@ -25,8 +26,10 @@ GOOGLE_SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 GOOGLE_SLIDES_MIME = "application/vnd.google-apps.presentation"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 PDF_MIME = "application/pdf"
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ZIP_MIME = "application/zip"
 TEXT_MIME_TYPES = {
+    "text/html",
     "text/plain", "text/markdown", "text/x-markdown", "text/csv",
     "text/x-python", "text/x-script.python", "application/x-python-code",
     "text/javascript", "application/javascript", "text/typescript",
@@ -332,6 +335,35 @@ def _read_pdf(raw):
         return None
 
 
+def _read_docx(raw):
+    """Extract plain text from a bounded DOCX archive without extra dependencies."""
+    if len(raw) > 8 * 1024 * 1024:
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > 4 * 1024 * 1024:
+                return None
+            root = ET.fromstring(archive.read(info))
+        namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        paragraphs = []
+        for paragraph in root.iter(namespace + "p"):
+            parts = []
+            for node in paragraph.iter():
+                if node.tag == namespace + "t":
+                    parts.append(node.text or "")
+                elif node.tag == namespace + "tab":
+                    parts.append("\\t")
+                elif node.tag == namespace + "br":
+                    parts.append("\\n")
+            value = "".join(parts).strip()
+            if value:
+                paragraphs.append(value)
+        return "\\n".join(paragraphs) if paragraphs else None
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError):
+        return None
+
+
 def _read_zip(raw):
     try:
         chunks = []
@@ -388,6 +420,11 @@ def read_file_text(token, file_info):
                 return None
             return _read_pdf(_download_binary(token, file_id))
         except (HTTPError, URLError, TimeoutError, ValueError):
+            return None
+    if mime == DOCX_MIME:
+        try:
+            return _read_docx(_download_binary(token, file_id))
+        except (HTTPError, URLError, TimeoutError):
             return None
     if mime == ZIP_MIME:
         try:
