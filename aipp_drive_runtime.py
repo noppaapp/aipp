@@ -544,6 +544,7 @@ def discover_task_candidates(
     completed_documents = 0
     documents_reused = 0
     documents_reread = 0
+    documents_policy_skipped = 0
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {}
@@ -556,15 +557,35 @@ def discover_task_candidates(
             if (
                 isinstance(cached, dict)
                 and cached.get("signature") == signature
-                and cached.get("text") is not None
+                and (cached.get("text") is not None or cached.get("skipped") is True)
             ):
-                file_texts[index] = cached["text"]
-                documents_reused += 1
+                file_texts[index] = cached.get("text")
+                if cached.get("skipped") is True:
+                    documents_policy_skipped += 1
+                    source = "POLICY_CACHE"
+                else:
+                    documents_reused += 1
+                    source = "CACHE"
                 completed_documents += 1
                 print(
                     f"DRIVE_READ_PROGRESS completed={completed_documents} "
                     f"total={total_documents} name={item.get('name', '')!r} "
-                    "readable=True source=CACHE",
+                    f"readable={file_texts[index] is not None} source={source}",
+                    flush=True,
+                )
+                continue
+            if SENSITIVE_NAME_RE.search(str(item.get("name") or "")):
+                file_texts[index] = None
+                documents_policy_skipped += 1
+                completed_documents += 1
+                if document_cache is not None and file_id:
+                    document_cache[file_id] = {
+                        "signature": signature, "text": None, "skipped": True, "size_bytes": 0,
+                    }
+                print(
+                    f"DRIVE_READ_PROGRESS completed={completed_documents} "
+                    f"total={total_documents} name={item.get('name', '')!r} "
+                    "readable=False source=POLICY",
                     flush=True,
                 )
                 continue
@@ -646,7 +667,7 @@ def discover_task_candidates(
             "analyzed": False,
             "modifiedTime": file_info.get("modifiedTime"),
         })
-        haystack = f"{file_info.get('name', '')}\\n{text or ''}"
+        haystack = f"{file_info.get('name', '')}\n{text or ''}"
         ids = [] if file_info.get("name") in NON_TASK_CANDIDATE_SOURCES else sorted(
             {m.upper().replace("_", "-").replace(" ", "-") for m in TASK_ID_RE.findall(haystack)}
         )
@@ -687,6 +708,7 @@ def discover_task_candidates(
         "documents_unreadable": unreadable,
         "documents_reused": documents_reused,
         "documents_reread": documents_reread,
+        "documents_policy_skipped": documents_policy_skipped,
         "discovery_state": discovery_state,
         "document_read_state": document_read_state,
         "files_added": files_added,
