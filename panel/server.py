@@ -125,6 +125,20 @@ def status():
         return jsonify({'ok': False, 'error': str(exc)}), 502
 
 
+@app.post('/api/provider-test/groq')
+def provider_test_groq():
+    auth_error = require_panel_token()
+    if auth_error:
+        return auth_error
+    try:
+        result = runtime_request('/api/diagnostics/provider-test/groq', 'POST', {})
+        return jsonify(result), 200 if result.get('ok') else 502
+    except RuntimeRequestError as exc:
+        return jsonify(exc.data), exc.status_code
+    except Exception as exc:
+        return jsonify({'ok': False, 'status': 'PROXY_ERROR', 'message': str(exc)}), 502
+
+
 @app.get('/api/inventory')
 def inventory():
     auth_error = require_panel_token()
