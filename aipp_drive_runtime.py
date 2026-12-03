@@ -37,6 +37,7 @@ TEXT_MIME_TYPES = {
 }
 ZIP_TEXT_EXTENSIONS = {".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".xml", ".py", ".js", ".ts", ".toml"}
 TASK_ID_RE = re.compile(r"\bTASK[-_ ]?\d+\b", re.IGNORECASE)
+NON_TASK_CANDIDATE_SOURCES = {AUTHORITY_LOG, "AIPP.md", SESSION_STATE}
 
 
 def _request(url, method="GET", data=None, token=None, content_type=None):
@@ -534,7 +535,9 @@ def discover_task_candidates(token, folder_id, include_documents=False):
             "modifiedTime": file_info.get("modifiedTime"),
         })
         haystack = f"{file_info.get('name', '')}\n{text or ''}"
-        ids = sorted({m.upper().replace("_", "-").replace(" ", "-") for m in TASK_ID_RE.findall(haystack)})
+        ids = [] if file_info.get("name") in NON_TASK_CANDIDATE_SOURCES else sorted(
+            {m.upper().replace("_", "-").replace(" ", "-") for m in TASK_ID_RE.findall(haystack)}
+        )
         completed_ids = set()
         if text:
             for task_id in ids:
