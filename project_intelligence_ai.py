@@ -174,6 +174,8 @@ def _safe_provider_error_hint(detail):
             if isinstance(metadata, dict):
                 add(metadata.get("error_type"))
                 add(metadata.get("provider_code"))
+                add(metadata.get("limit_source"))
+                add(metadata.get("reason"))
 
             for item in error.get("details", []):
                 if not isinstance(item, dict):
@@ -194,7 +196,26 @@ def _safe_provider_error_hint(detail):
 
         return " | ".join(parts)[:180]
     except (ValueError, TypeError, AttributeError):
-        return ""
+        # Some upstream gateways return an HTML/plain-text denial page rather
+        # than a JSON error object. Classify only known transport markers; do
+        # not copy arbitrary response text into application logs.
+        body = detail.split(":", 1)[1].strip() if ":" in detail else ""
+        lowered = body.lower()
+        if "<html" in lowered or "<!doctype html" in lowered:
+            if "cloudflare" in lowered and ("error 1010" in lowered or "1010" in lowered):
+                return "non_json_html_response | edge=cloudflare | edge_error=1010"
+            if "cloudflare" in lowered:
+                return "non_json_html_response | edge=cloudflare"
+            return "non_json_html_response"
+        if len(body) >= 4096:
+            return "non_json_or_truncated_response | body_at_diagnostic_limit"
+        if body:
+            if "forbidden" in lowered:
+                return "non_json_text_response | category=forbidden"
+            if "access denied" in lowered:
+                return "non_json_text_response | category=access_denied"
+            return "non_json_text_response"
+        return "empty_error_response"
 
 
 def analyze_with_ai(documents):

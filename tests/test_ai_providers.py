@@ -158,3 +158,38 @@ def test_safe_provider_error_hint_includes_provider_metadata_without_secret_fiel
     assert "rate_limit_exceeded" in hint
     assert "upstream_capacity" in hint
     assert "must-not-log" not in hint
+
+
+
+def test_safe_provider_error_hint_includes_openrouter_limit_source():
+    import project_intelligence_ai as semantic
+
+    detail = (
+        'AI provider HTTP 429: '
+        '{"error":{"code":429,"message":"Provider returned error",'
+        '"metadata":{"error_type":"rate_limit_exceeded",'
+        '"limit_source":"upstream_provider_shared_pool"}}}'
+    )
+    hint = semantic._safe_provider_error_hint(detail)
+    assert "rate_limit_exceeded" in hint
+    assert "upstream_provider_shared_pool" in hint
+
+
+def test_safe_provider_error_hint_classifies_non_json_cloudflare_response_without_body():
+    import project_intelligence_ai as semantic
+
+    detail = (
+        'AI provider HTTP 403: '
+        '<!doctype html><html><title>Cloudflare</title>'
+        '<body>Error 1010: Access denied</body></html>'
+    )
+    hint = semantic._safe_provider_error_hint(detail)
+    assert hint == "non_json_html_response | edge=cloudflare | edge_error=1010"
+    assert "Access denied" not in hint
+
+
+def test_safe_provider_error_hint_does_not_copy_arbitrary_non_json_text():
+    import project_intelligence_ai as semantic
+
+    detail = 'AI provider HTTP 403: private-response-content'
+    assert semantic._safe_provider_error_hint(detail) == "non_json_text_response"
