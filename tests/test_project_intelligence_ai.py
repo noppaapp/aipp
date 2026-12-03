@@ -234,3 +234,75 @@ def test_alternate_model_from_same_provider_is_tried_after_model_failure(monkeyp
     assert result["complete"] is True
     assert result["findings"][0]["claim"] == "Kaynak metin doğrulandı."
     assert adapter.calls == ["flash", "pro", "pro"]
+
+
+def test_semantic_analysis_resumes_completed_batches_and_caches_complete_result(monkeypatch):
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    module._SEMANTIC_CHECKPOINTS.clear()
+
+    class Model:
+        provider = "gemini"
+        model = "flash"
+        priority = 100
+
+    class Adapter:
+        def __init__(self):
+            self.calls = []
+            self.fail_second_batch_once = True
+
+        def execute(self, model_spec, task):
+            prompt = task["prompt"]
+            if "Analyze workspace batch 1/2" in prompt:
+                self.calls.append("batch-1")
+                claim = "İlk paket doğrulandı."
+            elif "Analyze workspace batch 2/2" in prompt:
+                self.calls.append("batch-2")
+                if self.fail_second_batch_once:
+                    self.fail_second_batch_once = False
+                    raise module.ProviderError("temporary quota failure")
+                claim = "İkinci paket doğrulandı."
+            elif "Synthesize the ENTIRE" in prompt:
+                self.calls.append("synthesis")
+                claim = "Bütünsel sentez tamamlandı."
+            else:
+                raise AssertionError("Unexpected semantic prompt")
+            return {
+                "findings": [{
+                    "type": "verified_observation",
+                    "claim": claim,
+                    "evidence": [{
+                        "file_name": "ideas.md",
+                        "quote": "Next step: verify this source.",
+                    }],
+                }],
+                "proposals": [],
+            }
+
+    adapter = Adapter()
+    monkeypatch.setattr(module, "_document_chunks", lambda _documents: ["batch one", "batch two"])
+    monkeypatch.setattr(module, "DEFAULT_MODELS", (Model(),))
+    monkeypatch.setattr(module, "configured_adapter", lambda _provider: adapter)
+    documents = [{
+        "name": "ideas.md",
+        "text": "Next step: verify this source.",
+    }]
+
+    first = module.analyze_with_ai(documents, cache_key="resume-test")
+    assert first["status"] == "PARTIAL"
+    assert first["complete"] is False
+    assert first["failed_batches"] == [2]
+    assert adapter.calls == ["batch-1", "batch-2"]
+
+    second = module.analyze_with_ai(documents, cache_key="resume-test")
+    assert second["status"] == "COMPLETE"
+    assert second["complete"] is True
+    assert adapter.calls == ["batch-1", "batch-2", "batch-2", "synthesis"]
+
+    third = module.analyze_with_ai(documents, cache_key="resume-test")
+    assert third["status"] == "COMPLETE"
+    assert third["findings"] == second["findings"]
+    assert adapter.calls == ["batch-1", "batch-2", "batch-2", "synthesis"]
