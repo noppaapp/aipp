@@ -36,7 +36,7 @@ def test_groq_smoke_test_sends_one_small_request_without_scanning_drive(monkeypa
     class FakeAdapter:
         def execute(self, model, task):
             calls.append((model.model, task))
-            return {"ok": True}
+            return "AIPP_OK"
 
     monkeypatch.setattr(runtime_service, "configured_adapter", lambda provider: FakeAdapter())
     response = runtime_service.app.test_client().post(
@@ -50,7 +50,9 @@ def test_groq_smoke_test_sends_one_small_request_without_scanning_drive(monkeypa
     assert data["ok"] is True
     assert data["model"] == "openai/gpt-oss-120b"
     assert len(calls) == 1
-    assert calls[0][1]["max_output_tokens"] == 64
+    assert calls[0][1]["max_output_tokens"] == 16
+    assert calls[0][1]["json_output"] is False
+    assert calls[0][1]["prompt"] == "Reply with exactly the text AIPP_OK and nothing else."
     assert "groq-secret" not in response.get_data(as_text=True)
 
 
