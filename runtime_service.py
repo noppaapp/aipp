@@ -539,6 +539,12 @@ def _classify_provider_smoke_test_error(exc):
     elif http_status == 429:
         status = "RATE_LIMITED_429"
         message = message or "Groq kota veya hız sınırını uyguladı."
+    elif http_status == 400 and error_code == "json_validate_failed":
+        status = "JSON_MODE_VALIDATION_ERROR"
+        message = message or "Groq isteği aldı ancak JSON çıktı doğrulaması başarısız oldu."
+    elif http_status == 400:
+        status = "BAD_REQUEST_400"
+        message = message or "Groq isteğinin parametrelerini kabul etmedi."
     elif http_status == 401:
         status = "AUTHENTICATION_FAILED_401"
         message = message or "Groq API anahtarı doğrulanmadı."
@@ -574,17 +580,17 @@ def groq_provider_smoke_test():
     try:
         result = configured_adapter("groq").execute(model, {
             "capabilities": ("text",),
-            "system": "Return only valid JSON. Do not add any explanation.",
-            "prompt": 'Return exactly this JSON object: {"ok":true}',
-            "json_output": True,
-            "max_output_tokens": 64,
+            "system": "Reply with exactly AIPP_OK. Do not add punctuation or explanation.",
+            "prompt": "Reply with exactly the text AIPP_OK and nothing else.",
+            "json_output": False,
+            "max_output_tokens": 16,
         })
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        if not isinstance(result, dict) or result.get("ok") is not True:
+        if not isinstance(result, str) or result.strip() != "AIPP_OK":
             print("AIPP_PROVIDER_SMOKE_TEST provider=groq outcome=INVALID_RESPONSE", flush=True)
             return jsonify({
                 "ok": False, "provider": "groq", "model": model.model,
-                "status": "INVALID_RESPONSE", "message": "Groq yanıt verdi ancak test JSON doğrulamasını geçemedi.",
+                "status": "INVALID_RESPONSE", "message": "Groq yanıt verdi ancak kısa bağlantı yanıtı beklenen biçimde değildi.",
                 "duration_ms": elapsed_ms,
             }), 502
         print(f"AIPP_PROVIDER_SMOKE_TEST provider=groq model={model.model} outcome=SUCCESS duration_ms={elapsed_ms}", flush=True)
