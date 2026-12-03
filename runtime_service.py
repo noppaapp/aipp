@@ -507,6 +507,9 @@ def diagnostics():
 
 def _classify_provider_smoke_test_error(exc):
     detail = str(exc) or type(exc).__name__
+    exception_type = type(exc).__name__
+    cause = getattr(exc, "__cause__", None)
+    cause_type = type(cause).__name__ if cause is not None else None
     http_status = None
     if "HTTP " in detail:
         try:
@@ -548,18 +551,34 @@ def _classify_provider_smoke_test_error(exc):
     elif http_status == 401:
         status = "AUTHENTICATION_FAILED_401"
         message = message or "Groq API anahtarı doğrulanmadı."
+    elif "AI provider request failed:" in detail:
+        reported_type = detail.rsplit(":", 1)[-1].strip()
+        transport_type = reported_type if reported_type in {
+            "URLError", "TimeoutError", "SSLError", "ConnectionError", "gaierror"
+        } else (cause_type or "UnknownTransportError")
+        if transport_type == "TimeoutError":
+            status = "NETWORK_TIMEOUT"
+            message = "Groq bağlantısı zaman aşımına uğradı."
+        else:
+            status = "NETWORK_ERROR"
+            message = f"Groq API sunucusuna ağ bağlantısı kurulamadı ({transport_type})."
+        error_code = f"transport_{transport_type}"
+    elif "AI provider response did not contain message text" in detail or "AI provider returned empty message text" in detail:
+        status = "INVALID_PROVIDER_RESPONSE"
+        message = "Groq yanıt verdi ancak beklenen metin alanını döndürmedi."
     else:
         status = "PROVIDER_ERROR"
-        message = message or "Groq bağlantı testi başarısız oldu."
+        message = f"Groq bağlantı testi AIPP içinde başarısız oldu ({exception_type})."
 
     return {
         "status": status,
         "http_status": http_status,
         "error_type": error_type or None,
         "error_code": error_code or None,
+        "exception_type": exception_type,
+        "cause_type": cause_type,
         "message": message,
     }
-
 
 @app.post("/api/diagnostics/provider-test/groq")
 def groq_provider_smoke_test():
@@ -605,7 +624,9 @@ def groq_provider_smoke_test():
         print(
             "AIPP_PROVIDER_SMOKE_TEST provider=groq "
             f"outcome=FAILED status={failure['status']} http_status={failure['http_status']} "
-            f"error_code={failure['error_code'] or 'none'} duration_ms={elapsed_ms}",
+            f"error_code={failure['error_code'] or 'none'} "
+            f"exception_type={failure['exception_type']} cause_type={failure['cause_type'] or 'none'} "
+            f"duration_ms={elapsed_ms}",
             flush=True,
         )
         return jsonify({

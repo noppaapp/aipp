@@ -82,6 +82,38 @@ def test_groq_smoke_test_classifies_permission_403_without_exposing_body(monkeyp
     assert "must-not-leak" not in response.get_data(as_text=True)
 
 
+
+def test_groq_smoke_test_classifies_transport_errors_without_exposing_details(monkeypatch):
+    from urllib.error import URLError
+
+    monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "runtime-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+
+    class FakeAdapter:
+        def execute(self, _model, _task):
+            raise runtime_service.ProviderError(
+                "AI provider request failed: URLError"
+            ) from URLError("private transport detail")
+
+    monkeypatch.setattr(runtime_service, "configured_adapter", lambda _provider: FakeAdapter())
+    response = runtime_service.app.test_client().post(
+        "/api/diagnostics/provider-test/groq",
+        headers={"X-AIPP-Runtime-Token": "runtime-secret"},
+        json={},
+    )
+    data = response.get_json()
+
+    assert response.status_code == 502
+    assert data["status"] == "NETWORK_ERROR"
+    assert data["exception_type"] == "ProviderError"
+    assert data["cause_type"] == "URLError"
+    assert data["error_code"] == "transport_URLError"
+    assert "URLError" in data["message"]
+    serialized = response.get_data(as_text=True)
+    assert "private transport detail" not in serialized
+    assert "groq-secret" not in serialized
+    assert "runtime-secret" not in serialized
+
 def test_groq_smoke_test_fails_closed_without_runtime_token(monkeypatch):
     monkeypatch.delenv("AIPP_RUNTIME_TOKEN", raising=False)
     response = runtime_service.app.test_client().post(
