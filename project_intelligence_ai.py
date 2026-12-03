@@ -207,13 +207,25 @@ def analyze_with_ai(documents):
                         model_spec.model,
                         configured_adapter(provider).execute(model_spec, task),
                     )
+                    _telemetry(event="provider_attempt", provider=provider,
+                               model=model_spec.model, outcome="SUCCESS")
                     return result
                 except Exception as exc:
+                    # Record provider/model outcomes without logging response bodies,
+                    # request headers, or credentials. This makes fallback failures
+                    # diagnosable without exposing secrets in Render logs.
+                    detail = str(exc) or type(exc).__name__
+                    http_status = (
+                        detail.split("HTTP ", 1)[1].split(":", 1)[0]
+                        if "HTTP " in detail else "none"
+                    )
+                    _telemetry(event="provider_attempt", provider=provider,
+                               model=model_spec.model, outcome="FAILED",
+                               error_type=type(exc).__name__, http_status=http_status)
                     # A specific provider/model pair is quarantined for this scan after a
                     # transport, quota, response-shape, or JSON failure. Other
                     # models from the same provider remain eligible, so a
                     # model-specific outage does not suppress a valid fallback.
-                    detail = str(exc) or type(exc).__name__
                     errors.append(f"{provider}:{type(exc).__name__}:{detail[:240]}")
                     unavailable_models.add((provider, model_spec.model))
             raise ProviderError("all configured AI providers failed: " + " | ".join(errors))
