@@ -192,6 +192,29 @@ def test_panel_surfaces_runtime_job_failure_reason(monkeypatch):
     assert calls == [("/api/run", "POST"), ("/api/jobs/runtime-job-1", "GET")]
 
 
+def test_panel_groq_provider_test_proxies_one_request_and_requires_auth(monkeypatch):
+    calls = []
+    monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
+
+    def fake_runtime_request(path, method="GET", payload=None):
+        calls.append((path, method, payload))
+        return {"ok": True, "provider": "groq", "status": "CONNECTED"}
+
+    monkeypatch.setattr(panel_server, "runtime_request", fake_runtime_request)
+    client = panel_server.app.test_client()
+    denied = client.post("/api/provider-test/groq", json={})
+    allowed = client.post(
+        "/api/provider-test/groq",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+        json={},
+    )
+
+    assert denied.status_code == 401
+    assert allowed.status_code == 200
+    assert allowed.get_json()["status"] == "CONNECTED"
+    assert calls == [("/api/diagnostics/provider-test/groq", "POST", {})]
+
+
 def test_panel_inventory_requires_panel_authentication(monkeypatch):
     monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
     response = panel_server.app.test_client().get("/api/inventory")
@@ -225,6 +248,9 @@ def test_panel_has_read_only_drive_inventory_download_control():
     html = (Path(panel_server.__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
     assert 'id="driveInventoryCard"' in html
     assert 'onclick="downloadInventory()"' in html
+    assert 'id="providerTestCard"' in html
+    assert 'onclick="testGroq()"' in html
+    assert "api/provider-test/groq" in html
     assert "api/inventory" in html
 
 
