@@ -37,6 +37,18 @@ app = Flask(__name__)
 ROOT = Path(__file__).resolve().parent
 SESSION_STATE_PATH = Path("/tmp/aipp_session_state.json")
 
+# Document text and scan checkpoints are retained in process RAM only. They are
+# deliberately not written to disk or Google Drive.
+_WORKSPACE_SCAN_CACHES = {}
+_WORKSPACE_SCAN_CACHES_LOCK = threading.Lock()
+
+
+def _workspace_scan_cache(folder_id):
+    with _WORKSPACE_SCAN_CACHES_LOCK:
+        return _WORKSPACE_SCAN_CACHES.setdefault(
+            folder_id, {"inventory": {}, "inventory_initialized": False, "documents": {}}
+        )
+
 def _load_session_state():
     try:
         if SESSION_STATE_PATH.exists():
@@ -127,25 +139,25 @@ def _drive_context(include_ai=True, recovery_mode=False):
     if not folder_id:
         raise RuntimeError("HALT: GDRIVE_FOLDER_ID is empty")
 
-    boot_info = find_project_boot(token, folder_id)
+    # One metadata-only tree listing serves canonical-file lookup and discovery.
+    files = list_workspace_tree(token, folder_id)
+    boot_info = find_project_boot(token, folder_id, files)
     if not boot_info:
         raise RuntimeError("HALT: PROJECT_BOOT.md not found in configured Drive folder")
-    boot_text = read_file_text(token, boot_info)
-    if boot_text is None:
-        raise RuntimeError("HALT: PROJECT_BOOT.md could not be read from Google Drive")
-
-    authority_info = find_authority_log(token, folder_id)
+    authority_info = find_authority_log(token, folder_id, files)
     authority_text = ""
-    if authority_info:
-        authority_text = read_file_text(token, authority_info)
-        if authority_text is None:
-            raise RuntimeError("HALT: AUTHORITY_LOG.md could not be read from Google Drive")
 
     if recovery_mode:
+        boot_text = read_file_text(token, boot_info)
+        if boot_text is None:
+            raise RuntimeError("HALT: PROJECT_BOOT.md could not be read from Google Drive")
+        if authority_info:
+            authority_text = read_file_text(token, authority_info)
+            if authority_text is None:
+                raise RuntimeError("HALT: AUTHORITY_LOG.md could not be read from Google Drive")
         # A stale-approval recovery only needs the canonical boot and protocol
         # documents. Scanning every PDF in both AIPP and Noppa during this
         # request caused avoidable memory pressure and worker termination.
-        files = list_workspace_tree(token, folder_id)
         protocol_info = next((item for item in files if item.get("name") == "AIPP.md"), None)
         protocol_text = read_file_text(token, protocol_info) if protocol_info else ""
         if protocol_text is None:
@@ -199,7 +211,22 @@ def _drive_context(include_ai=True, recovery_mode=False):
             intelligence["proposals"].append(boot_proposal)
         return boot_text, authority_text, [], intelligence
 
-    candidates, documents, drive_scan = discover_task_candidates(token, folder_id, include_documents=True)
+    workspace_cache = _workspace_scan_cache(folder_id)
+    candidates, documents, drive_scan = discover_task_candidates(
+        token, folder_id, True, files, workspace_cache
+    )
+    documents_by_id = {item.get("id"): item.get("text") for item in documents}
+    boot_text = documents_by_id.get(boot_info.get("id"))
+    if boot_text is None:
+        boot_text = read_file_text(token, boot_info)
+    if boot_text is None:
+        raise RuntimeError("HALT: PROJECT_BOOT.md could not be read from Google Drive")
+    if authority_info:
+        authority_text = documents_by_id.get(authority_info.get("id"))
+        if authority_text is None:
+            authority_text = read_file_text(token, authority_info)
+        if authority_text is None:
+            raise RuntimeError("HALT: AUTHORITY_LOG.md could not be read from Google Drive")
     intelligence = analyze_documents(documents)
     intelligence["drive_scan"] = drive_scan
     intelligence["project_scopes"] = {
@@ -211,8 +238,10 @@ def _drive_context(include_ai=True, recovery_mode=False):
     noppa_folder_id = os.environ.get("NOPPA_GDRIVE_FOLDER_ID", "").strip()
     if noppa_folder_id:
         try:
+            noppa_files = list_workspace_tree(token, noppa_folder_id)
+            noppa_cache = _workspace_scan_cache(noppa_folder_id)
             _, noppa_documents, noppa_scan = discover_task_candidates(
-                token, noppa_folder_id, include_documents=True
+                token, noppa_folder_id, True, noppa_files, noppa_cache
             )
             noppa_intelligence = analyze_documents(noppa_documents)
             for finding in noppa_intelligence.get("findings", []):
@@ -233,7 +262,7 @@ def _drive_context(include_ai=True, recovery_mode=False):
                 "proposals": len(noppa_intelligence.get("proposals", [])),
             }
             if include_ai:
-                noppa_semantic = analyze_with_ai(noppa_documents)
+                noppa_semantic = analyze_with_ai(noppa_documents, cache_key=f"NOPPA:{noppa_folder_id}")
                 intelligence.setdefault("project_semantic", {})["NOPPA"] = noppa_semantic
                 if noppa_semantic.get("available"):
                     for finding in noppa_semantic.get("findings", []):
@@ -276,7 +305,7 @@ def _drive_context(include_ai=True, recovery_mode=False):
         }
 
     if include_ai:
-        semantic = analyze_with_ai(documents)
+        semantic = analyze_with_ai(documents, cache_key=f"AIPP:{folder_id}")
         intelligence["semantic"] = semantic
         if semantic.get("available"):
             intelligence["proposals"].extend(semantic.get("proposals", []))

@@ -48,3 +48,60 @@ def test_drive_scan_reports_progress_and_isolates_one_file_failure(monkeypatch, 
     assert summary["files_scanned"] == 3
     assert summary["documents_read"] == 2
     assert summary["documents_unreadable"] == 1
+
+
+def test_unchanged_drive_documents_are_frozen_and_only_changed_file_is_reread(monkeypatch):
+    files = [
+        {
+            "id": "one", "name": "one.md", "mimeType": "text/markdown",
+            "modifiedTime": "2026-12-01T10:00:00Z", "version": "1",
+        },
+        {
+            "id": "two", "name": "two.md", "mimeType": "text/markdown",
+            "modifiedTime": "2026-12-01T10:00:00Z", "version": "1",
+        },
+    ]
+    contents = {
+        "one": "TASK-01 is active in the first source.",
+        "two": "TASK-02 is active in the second source.",
+    }
+    calls = []
+    cache = {"inventory": {}, "inventory_initialized": False, "documents": {}}
+
+    def read(_token, item):
+        calls.append(item["id"])
+        return contents[item["id"]]
+
+    monkeypatch.setattr(drive, "read_file_text", read)
+
+    first = drive.discover_task_candidates("token", "root", True, files, cache)
+    assert set(calls) == {"one", "two"}
+    assert first[2]["discovery_state"] == "INITIALIZED"
+    assert first[2]["documents_reread"] == 2
+
+    calls.clear()
+    second = drive.discover_task_candidates("token", "root", True, files, cache)
+    assert calls == []
+    assert second[2]["discovery_state"] == "FROZEN"
+    assert second[2]["document_read_state"] == "FROZEN"
+    assert second[2]["documents_reused"] == 2
+    assert second[2]["documents_reread"] == 0
+
+    files[1]["version"] = "2"
+    files[1]["modifiedTime"] = "2026-12-02T10:00:00Z"
+    contents["two"] = "TASK-02 is now updated in the second source."
+    calls.clear()
+    third = drive.discover_task_candidates("token", "root", True, files, cache)
+    assert calls == ["two"]
+    assert third[2]["discovery_state"] == "UPDATED"
+    assert third[2]["files_changed"] == 1
+    assert third[2]["documents_reused"] == 1
+    assert third[2]["documents_reread"] == 1
+    assert next(doc for doc in third[1] if doc["id"] == "two")["text"] == contents["two"]
+
+    files.pop(0)
+    calls.clear()
+    fourth = drive.discover_task_candidates("token", "root", True, files, cache)
+    assert calls == []
+    assert fourth[2]["files_removed"] == 1
+    assert "one" not in cache["documents"]

@@ -5,6 +5,11 @@ def test_drive_context_surfaces_incomplete_canonical_boot_for_review(monkeypatch
     monkeypatch.setenv("GDRIVE_FOLDER_ID", "aipp-root")
     monkeypatch.delenv("NOPPA_GDRIVE_FOLDER_ID", raising=False)
     monkeypatch.setattr(runtime_service, "get_access_token", lambda: "access")
+    monkeypatch.setattr(runtime_service, "_WORKSPACE_SCAN_CACHES", {})
+    monkeypatch.setattr(
+        runtime_service, "list_workspace_tree",
+        lambda *_: [{"id": "boot-id", "name": "PROJECT_BOOT.md", "mimeType": "text/markdown"}],
+    )
     monkeypatch.setattr(runtime_service, "find_project_boot", lambda *_: {"id": "boot-id"})
     monkeypatch.setattr(
         runtime_service,

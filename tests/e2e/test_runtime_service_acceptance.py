@@ -35,7 +35,7 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_service, "SESSION_STATE_PATH", tmp_path / "session.json")
     runtime_service.RUNTIME_JOBS.clear()
     monkeypatch.setattr(runtime_service, "analyze_with_ai",
-                        lambda docs: {"enabled": False, "available": False, "proposals": [], "findings": []})
+                        lambda docs, cache_key=None: {"enabled": False, "available": False, "proposals": [], "findings": []})
     had_artifacts = (ROOT / "artifacts").exists()
     client = runtime_service.app.test_client()
     try:

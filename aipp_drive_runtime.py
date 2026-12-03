@@ -105,7 +105,7 @@ def get_access_token():
 def list_workspace_children(token, folder_id):
     import json
     query = f"'{folder_id}' in parents and trashed=false"
-    fields = "files(id,name,mimeType,size,modifiedTime,parents,capabilities(canDownload)),nextPageToken"
+    fields = "files(id,name,mimeType,size,modifiedTime,version,md5Checksum,parents,capabilities(canDownload)),nextPageToken"
     files, page_token = [], None
     while True:
         params_data = {"q": query, "fields": fields, "pageSize": 1000, "supportsAllDrives": "true", "includeItemsFromAllDrives": "true", "orderBy": "modifiedTime desc"}
@@ -185,8 +185,8 @@ def list_workspace_inventory(token, root_folder_id):
     }
 
 
-def find_project_boot(token, folder_id):
-    all_files = list_workspace_tree(token, folder_id)
+def find_project_boot(token, folder_id, files=None):
+    all_files = files if files is not None else list_workspace_tree(token, folder_id)
     files = [file_info for file_info in all_files if file_info.get("name") == PROJECT_BOOT]
     if not files:
         suspects = [{"name": f.get("name"), "mimeType": f.get("mimeType"), "id": f.get("id"), "parents": f.get("parents", [])} for f in all_files if "project" in f.get("name", "").lower() or "boot" in f.get("name", "").lower()]
@@ -236,8 +236,8 @@ def write_session_state(token, folder_id, state):
     _request(endpoint, method="PATCH", data=content.encode("utf-8"), token=token, content_type="application/json")
 
 
-def find_authority_log(token, folder_id):
-    all_files = list_workspace_tree(token, folder_id)
+def find_authority_log(token, folder_id, files=None):
+    all_files = files if files is not None else list_workspace_tree(token, folder_id)
     files = [file_info for file_info in all_files if file_info.get("name") == AUTHORITY_LOG]
     if not files:
         print(f"DRIVE_AUTHORITY_LOG_MISSING expected={AUTHORITY_LOG}")
@@ -474,21 +474,126 @@ def publish_task_candidates_to_runtime_env(candidates):
     )
 
 
-def discover_task_candidates(token, folder_id, include_documents=False):
-    files = list_workspace_tree(token, folder_id)
+def _drive_metadata_signature(file_info):
+    """Stable metadata fingerprint; never includes downloaded document content."""
+    fields = (
+        "id", "name", "mimeType", "size", "modifiedTime", "version",
+        "md5Checksum", "parents", "capabilities",
+    )
+    return json.dumps(
+        {key: file_info.get(key) for key in fields},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+
+
+MAX_DOCUMENT_CACHE_BYTES = 24 * 1024 * 1024
+
+
+def discover_task_candidates(
+    token,
+    folder_id,
+    include_documents=False,
+    files=None,
+    workspace_cache=None,
+):
+    """Discover a Drive tree and reuse unchanged document text in process RAM only."""
+    files = files if files is not None else list_workspace_tree(token, folder_id)
     candidates, readable, unreadable, scanned_files = [], 0, 0, 0
     documents = []
     scanned_items = []
     mime_counts = {}
+
+    inventory = {
+        item.get("id"): _drive_metadata_signature(item)
+        for item in files if item.get("id")
+    }
+    previous_inventory = (
+        workspace_cache.get("inventory", {})
+        if isinstance(workspace_cache, dict) else {}
+    )
+    inventory_initialized = bool(
+        isinstance(workspace_cache, dict)
+        and workspace_cache.get("inventory_initialized")
+    )
+    current_ids = set(inventory)
+    previous_ids = set(previous_inventory)
+    files_added = len(current_ids - previous_ids) if inventory_initialized else len(current_ids)
+    files_removed = len(previous_ids - current_ids) if inventory_initialized else 0
+    files_changed = (
+        sum(
+            1 for item_id in current_ids & previous_ids
+            if inventory[item_id] != previous_inventory[item_id]
+        )
+        if inventory_initialized else 0
+    )
+
+    document_cache = (
+        workspace_cache.setdefault("documents", {})
+        if isinstance(workspace_cache, dict) else None
+    )
+    if document_cache is not None:
+        for stale_id in list(document_cache):
+            if stale_id not in current_ids:
+                document_cache.pop(stale_id, None)
+
     # Keep concurrency low because PDF parsing is memory-intensive on the free runtime.
-    # Report each completed read immediately while retaining deterministic result order.
+    # Cached documents are reused without downloading or exporting their contents.
     file_texts = [None] * len(files)
     total_documents = sum(1 for item in files if item.get("mimeType") != FOLDER_MIME)
     completed_documents = 0
+    documents_reused = 0
+    documents_reread = 0
+    documents_policy_skipped = 0
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = {pool.submit(read_file_text, token, item): (index, item) for index, item in enumerate(files)}
+        futures = {}
+        for index, item in enumerate(files):
+            if item.get("mimeType") == FOLDER_MIME:
+                continue
+            file_id = item.get("id")
+            signature = _drive_metadata_signature(item)
+            cached = document_cache.get(file_id) if document_cache is not None and file_id else None
+            if (
+                isinstance(cached, dict)
+                and cached.get("signature") == signature
+                and (cached.get("text") is not None or cached.get("skipped") is True)
+            ):
+                file_texts[index] = cached.get("text")
+                if cached.get("skipped") is True:
+                    documents_policy_skipped += 1
+                    source = "POLICY_CACHE"
+                else:
+                    documents_reused += 1
+                    source = "CACHE"
+                completed_documents += 1
+                print(
+                    f"DRIVE_READ_PROGRESS completed={completed_documents} "
+                    f"total={total_documents} name={item.get('name', '')!r} "
+                    f"readable={file_texts[index] is not None} source={source}",
+                    flush=True,
+                )
+                continue
+            if SENSITIVE_NAME_RE.search(str(item.get("name") or "")):
+                file_texts[index] = None
+                documents_policy_skipped += 1
+                completed_documents += 1
+                if document_cache is not None and file_id:
+                    document_cache[file_id] = {
+                        "signature": signature, "text": None, "skipped": True, "size_bytes": 0,
+                    }
+                print(
+                    f"DRIVE_READ_PROGRESS completed={completed_documents} "
+                    f"total={total_documents} name={item.get('name', '')!r} "
+                    "readable=False source=POLICY",
+                    flush=True,
+                )
+                continue
+            documents_reread += 1
+            futures[pool.submit(read_file_text, token, item)] = (index, item, signature)
+
         for future in as_completed(futures):
-            index, item = futures[future]
+            index, item, signature = futures[future]
             try:
                 file_texts[index] = future.result()
             except Exception as exc:
@@ -498,22 +603,50 @@ def discover_task_candidates(token, folder_id, include_documents=False):
                     flush=True,
                 )
                 file_texts[index] = None
-            if item.get("mimeType") != FOLDER_MIME:
-                completed_documents += 1
-                print(
-                    f"DRIVE_READ_PROGRESS completed={completed_documents} "
-                    f"total={total_documents} name={item.get('name', '')!r} "
-                    f"readable={file_texts[index] is not None}",
-                    flush=True,
-                )
+            text = file_texts[index]
+            file_id = item.get("id")
+            if text is not None and document_cache is not None and file_id:
+                document_cache[file_id] = {
+                    "signature": signature,
+                    "text": text,
+                    "size_bytes": len(text.encode("utf-8")),
+                }
+            completed_documents += 1
+            print(
+                f"DRIVE_READ_PROGRESS completed={completed_documents} "
+                f"total={total_documents} name={item.get('name', '')!r} "
+                f"readable={text is not None} source=DRIVE",
+                flush=True,
+            )
+
+    if isinstance(workspace_cache, dict):
+        workspace_cache["inventory"] = inventory
+        workspace_cache["inventory_initialized"] = True
+
+    # Bound retained raw text. The cache is ephemeral RAM, never a disk/Drive artifact.
+    if document_cache is not None:
+        cache_bytes = sum(
+            int(value.get("size_bytes", 0))
+            for value in document_cache.values()
+            if isinstance(value, dict)
+        )
+        while cache_bytes > MAX_DOCUMENT_CACHE_BYTES and document_cache:
+            oldest_id = next(iter(document_cache))
+            evicted = document_cache.pop(oldest_id)
+            cache_bytes -= int(evicted.get("size_bytes", 0)) if isinstance(evicted, dict) else 0
+        if cache_bytes > 0:
+            print(
+                f"DRIVE_READ_CACHE retained_bytes={cache_bytes} "
+                f"limit_bytes={MAX_DOCUMENT_CACHE_BYTES}",
+                flush=True,
+            )
+
     for file_info, text in zip(files, file_texts):
         mime = file_info.get("mimeType", "")
         mime_counts[mime] = mime_counts.get(mime, 0) + 1
         if mime == FOLDER_MIME:
             continue
         scanned_files += 1
-        # Reuse the already-read result; reading here a second time doubled downloads
-        # and PDF parsing, which could exhaust memory on the runtime.
         readable_flag = text is not None
         if readable_flag:
             readable += 1
@@ -564,18 +697,36 @@ def discover_task_candidates(token, folder_id, include_documents=False):
             })
     mime_summary = ",".join(f"{key}:{value}" for key, value in sorted(mime_counts.items()))
     folder_count = sum(1 for file_info in files if file_info.get("mimeType") == FOLDER_MIME)
+    discovery_state = (
+        "FROZEN" if inventory_initialized and not (files_added or files_removed or files_changed)
+        else ("INITIALIZED" if not inventory_initialized else "UPDATED")
+    )
+    document_read_state = "FROZEN" if documents_reread == 0 else "UPDATED"
     scan_summary = {
         "files_scanned": scanned_files,
         "documents_read": readable,
         "documents_unreadable": unreadable,
+        "documents_reused": documents_reused,
+        "documents_reread": documents_reread,
+        "documents_policy_skipped": documents_policy_skipped,
+        "discovery_state": discovery_state,
+        "document_read_state": document_read_state,
+        "files_added": files_added,
+        "files_removed": files_removed,
+        "files_changed": files_changed,
         "folders_scanned": folder_count,
         "task_candidates": len(candidates),
         "mime_types": mime_counts,
         "files": scanned_items,
     }
-    print(f"DRIVE_DISCOVERY files={scanned_files} readable={readable} unreadable={unreadable} task_candidates={len(candidates)} folders={folder_count} mime_types={mime_summary}")
+    print(
+        f"DRIVE_DISCOVERY files={scanned_files} readable={readable} "
+        f"unreadable={unreadable} reused={documents_reused} reread={documents_reread} "
+        f"discovery={discovery_state} reading={document_read_state} "
+        f"task_candidates={len(candidates)} folders={folder_count} mime_types={mime_summary}",
+        flush=True,
+    )
     return (candidates, documents, scan_summary) if include_documents else candidates
-
 
 def reconcile_discovered_tasks(state, candidates):
     result = copy.deepcopy(state)
