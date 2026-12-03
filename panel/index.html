@@ -145,6 +145,14 @@ input{width:100%;padding:13px;border:1px solid var(--line);border-radius:11px;ba
 <div class="small" id="inventoryStatus" role="status" aria-live="polite"></div>
 </section>
 
+<section class="card" id="providerTestCard">
+<div class="eyebrow">SAĞLAYICI BAĞLANTISI</div>
+<div class="proposal-title">Groq'u tek istekle test et</div>
+<div class="desc">Bu test yalnızca Groq modeline küçük bir istek gönderir. Google Drive taraması başlatmaz ve proje dosyalarını değiştirmez.</div>
+<div class="actions"><button class="secondary" id="groqTestBtn" onclick="testGroq()">GROQ BAĞLANTISINI TEST ET</button></div>
+<div class="small" id="groqTestStatus" role="status" aria-live="polite"></div>
+</section>
+
 <section class="card">
 <details>
 <summary>Teknik ayrıntılar</summary>
@@ -219,6 +227,25 @@ async function updateAuth(){
   }
 }
 function headers(){const h={'Content-Type':'application/json'};if(token())h['X-AIPP-Panel-Token']=token();return h}
+
+async function testGroq(){
+  const button=document.getElementById('groqTestBtn');
+  const status=document.getElementById('groqTestStatus');
+  if(!token()){status.textContent='Önce Teknik ayrıntılar bölümünden panel token bilgisini kaydet.';return}
+  button.disabled=true;button.textContent='TEST EDİLİYOR...';
+  status.textContent='Groq modeline tek küçük istek gönderiliyor. Drive taraması yapılmıyor.';
+  try{
+    const response=await fetch('/api/provider-test/groq',{method:'POST',headers:headers(),body:JSON.stringify({}),cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok||data.ok!==true){
+      const code=data.error_code?' ('+data.error_code+')':'';
+      status.textContent='Groq testi başarısız: '+(data.message||data.status||'Bilinmeyen hata')+code+(data.http_status?' · HTTP '+data.http_status:'');
+      return;
+    }
+    status.textContent='Groq bağlantısı doğrulandı · '+data.model+' · '+data.duration_ms+' ms · Tek istek';
+  }catch(error){status.textContent='Groq testi yapılamadı: '+(error.message||'Bağlantı hatası');}
+  finally{button.disabled=false;button.textContent='GROQ BAĞLANTISINI TEST ET'}
+}
 
 async function downloadInventory(){
   const button=document.getElementById('inventoryBtn');

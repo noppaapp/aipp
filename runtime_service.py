@@ -7,9 +7,12 @@ import subprocess
 import threading
 import uuid
 import sys
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, request
+from ai.model_router import DEFAULT_MODELS
+from ai.providers import configured_adapter, ProviderError
 
 from aipp_drive_runtime import (
     get_access_token,
@@ -500,6 +503,109 @@ def diagnostics():
         "fallback_order": ["gemini", "groq", "openrouter", "claude"],
         "noppa_drive_configured": bool(os.environ.get("NOPPA_GDRIVE_FOLDER_ID", "").strip()),
     })
+
+
+def _classify_provider_smoke_test_error(exc):
+    detail = str(exc) or type(exc).__name__
+    http_status = None
+    if "HTTP " in detail:
+        try:
+            http_status = int(detail.split("HTTP ", 1)[1].split(":", 1)[0])
+        except (TypeError, ValueError):
+            http_status = None
+    body = detail.split(":", 1)[1].strip() if ":" in detail else ""
+    error_type = ""
+    error_code = ""
+    message = ""
+    try:
+        payload = json.loads(body)
+        error = payload.get("error", payload) if isinstance(payload, dict) else {}
+        if isinstance(error, dict):
+            error_type = str(error.get("type") or "")[:80]
+            error_code = str(error.get("code") or "")[:120]
+            message = " ".join(str(error.get("message") or "").split())[:240]
+    except (ValueError, TypeError):
+        pass
+
+    if http_status == 403 and error_type == "permissions_error":
+        status = "MODEL_PERMISSION_BLOCKED"
+        message = message or "Groq model erişim izni reddedildi."
+    elif http_status == 403 and ("1010" in body or "cloudflare" in body.lower()):
+        status = "EDGE_BLOCKED"
+        message = "Groq isteği ağ güvenlik katmanında engellendi."
+    elif http_status == 403:
+        status = "ACCESS_DENIED_403"
+        message = message or "Groq erişimi reddetti; organizasyon/proje izni veya ağ engeli olabilir."
+    elif http_status == 429:
+        status = "RATE_LIMITED_429"
+        message = message or "Groq kota veya hız sınırını uyguladı."
+    elif http_status == 401:
+        status = "AUTHENTICATION_FAILED_401"
+        message = message or "Groq API anahtarı doğrulanmadı."
+    else:
+        status = "PROVIDER_ERROR"
+        message = message or "Groq bağlantı testi başarısız oldu."
+
+    return {
+        "status": status,
+        "http_status": http_status,
+        "error_type": error_type or None,
+        "error_code": error_code or None,
+        "message": message,
+    }
+
+
+@app.post("/api/diagnostics/provider-test/groq")
+def groq_provider_smoke_test():
+    auth_error = _require_runtime_token(request.get_json(silent=True) or {})
+    if auth_error:
+        return auth_error
+    if not os.environ.get("GROQ_API_KEY", "").strip():
+        return jsonify({
+            "ok": False, "provider": "groq", "model": "openai/gpt-oss-120b",
+            "status": "NOT_CONFIGURED", "message": "Groq API anahtarı sunucuda tanımlı değil.",
+        }), 503
+
+    model = next((item for item in DEFAULT_MODELS if item.provider == "groq"), None)
+    if model is None:
+        return jsonify({"ok": False, "status": "MODEL_NOT_CONFIGURED", "message": "Groq test modeli bulunamadı."}), 500
+
+    started = time.monotonic()
+    try:
+        result = configured_adapter("groq").execute(model, {
+            "capabilities": ("text",),
+            "system": "Return only valid JSON. Do not add any explanation.",
+            "prompt": 'Return exactly this JSON object: {"ok":true}',
+            "json_output": True,
+            "max_output_tokens": 64,
+        })
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            print("AIPP_PROVIDER_SMOKE_TEST provider=groq outcome=INVALID_RESPONSE", flush=True)
+            return jsonify({
+                "ok": False, "provider": "groq", "model": model.model,
+                "status": "INVALID_RESPONSE", "message": "Groq yanıt verdi ancak test JSON doğrulamasını geçemedi.",
+                "duration_ms": elapsed_ms,
+            }), 502
+        print(f"AIPP_PROVIDER_SMOKE_TEST provider=groq model={model.model} outcome=SUCCESS duration_ms={elapsed_ms}", flush=True)
+        return jsonify({
+            "ok": True, "provider": "groq", "model": model.model,
+            "status": "CONNECTED", "message": "Groq tek istekli bağlantı testi başarılı.",
+            "duration_ms": elapsed_ms,
+        })
+    except Exception as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        failure = _classify_provider_smoke_test_error(exc)
+        print(
+            "AIPP_PROVIDER_SMOKE_TEST provider=groq "
+            f"outcome=FAILED status={failure['status']} http_status={failure['http_status']} "
+            f"error_code={failure['error_code'] or 'none'} duration_ms={elapsed_ms}",
+            flush=True,
+        )
+        return jsonify({
+            "ok": False, "provider": "groq", "model": model.model,
+            **failure, "duration_ms": elapsed_ms,
+        }), 502
 
 
 @app.get("/api/inventory")

@@ -66,6 +66,27 @@ def test_router_order_keeps_gemini_primary_then_groq_openrouter_and_claude():
 
 
 
+def test_provider_requests_use_an_identifiable_user_agent(monkeypatch):
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self):
+            return b'{"ok":true}'
+
+    def fake_urlopen(request, timeout):
+        captured["user_agent"] = request.get_header("User-agent")
+        captured["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(providers, "urlopen", fake_urlopen)
+    assert providers._post_json("https://provider.invalid/test", {}, {}) == {"ok": True}
+    assert captured["user_agent"] == "AIPP/1.0"
+
+
 def test_transport_error_becomes_provider_error_for_fallback(monkeypatch):
     from urllib.error import URLError
 

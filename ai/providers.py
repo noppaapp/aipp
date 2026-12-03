@@ -26,7 +26,7 @@ def _post_json(url, headers, payload, timeout=None):
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **headers},
+        headers={"Content-Type": "application/json", "User-Agent": "AIPP/1.0", **headers},
         method="POST",
     )
     # Retry only transient upstream failures. A 429 without an explicit
