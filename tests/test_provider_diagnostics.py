@@ -28,6 +28,66 @@ def test_diagnostics_reports_only_provider_presence(monkeypatch):
         assert secret not in serialized
 
 
+def test_groq_smoke_test_sends_one_small_request_without_scanning_drive(monkeypatch):
+    monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "runtime-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+    calls = []
+
+    class FakeAdapter:
+        def execute(self, model, task):
+            calls.append((model.model, task))
+            return {"ok": True}
+
+    monkeypatch.setattr(runtime_service, "configured_adapter", lambda provider: FakeAdapter())
+    response = runtime_service.app.test_client().post(
+        "/api/diagnostics/provider-test/groq",
+        headers={"X-AIPP-Runtime-Token": "runtime-secret"},
+        json={},
+    )
+    data = response.get_json()
+
+    assert response.status_code == 200
+    assert data["ok"] is True
+    assert data["model"] == "openai/gpt-oss-120b"
+    assert len(calls) == 1
+    assert calls[0][1]["max_output_tokens"] == 64
+    assert "groq-secret" not in response.get_data(as_text=True)
+
+
+def test_groq_smoke_test_classifies_permission_403_without_exposing_body(monkeypatch):
+    monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "runtime-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+
+    class FakeAdapter:
+        def execute(self, _model, _task):
+            raise ProviderError(
+                'AI provider HTTP 403: '
+                '{"error":{"message":"Model blocked","type":"permissions_error",'
+                '"code":"model_permission_blocked_org"},"secret":"must-not-leak"}'
+            )
+
+    monkeypatch.setattr(runtime_service, "configured_adapter", lambda _provider: FakeAdapter())
+    response = runtime_service.app.test_client().post(
+        "/api/diagnostics/provider-test/groq",
+        headers={"X-AIPP-Runtime-Token": "runtime-secret"},
+        json={},
+    )
+    data = response.get_json()
+
+    assert response.status_code == 502
+    assert data["status"] == "MODEL_PERMISSION_BLOCKED"
+    assert data["error_code"] == "model_permission_blocked_org"
+    assert "must-not-leak" not in response.get_data(as_text=True)
+
+
+def test_groq_smoke_test_fails_closed_without_runtime_token(monkeypatch):
+    monkeypatch.delenv("AIPP_RUNTIME_TOKEN", raising=False)
+    response = runtime_service.app.test_client().post(
+        "/api/diagnostics/provider-test/groq", json={}
+    )
+    assert response.status_code == 503
+
+
 def test_diagnostics_fails_closed_without_runtime_token(monkeypatch):
     monkeypatch.delenv("AIPP_RUNTIME_TOKEN", raising=False)
     response = runtime_service.app.test_client().get("/api/diagnostics")
