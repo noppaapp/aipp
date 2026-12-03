@@ -133,3 +133,11 @@ def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch
     assert 'outcome=FAILED' in telemetry
     assert 'event=provider_attempt provider=groq' in telemetry
     assert 'outcome=SUCCESS' in telemetry
+
+
+def test_safe_provider_error_hint_extracts_message_without_dumping_payload():
+    import project_intelligence_ai as semantic
+
+    detail = 'AI provider HTTP 403: {"error":{"message":"The model is blocked at the project level","code":"model_permission_blocked_project"},"secret":"must-not-log"}'
+    assert semantic._safe_provider_error_hint(detail) == "The model is blocked at the project level"
+    assert "must-not-log" not in semantic._safe_provider_error_hint(detail)
