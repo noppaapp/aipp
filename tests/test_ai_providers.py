@@ -139,7 +139,7 @@ def test_safe_provider_error_hint_extracts_message_without_dumping_payload():
     import project_intelligence_ai as semantic
 
     detail = 'AI provider HTTP 403: {"error":{"message":"The model is blocked at the project level","code":"model_permission_blocked_project"},"secret":"must-not-log"}'
-    assert semantic._safe_provider_error_hint(detail) == "The model is blocked at the project level"
+    assert semantic._safe_provider_error_hint(detail) == "The model is blocked at the project level | model_permission_blocked_project"
     assert "must-not-log" not in semantic._safe_provider_error_hint(detail)
 
 
