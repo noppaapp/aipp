@@ -60,7 +60,7 @@ def test_groq_smoke_test_classifies_permission_403_without_exposing_body(monkeyp
 
     class FakeAdapter:
         def execute(self, _model, _task):
-            raise ProviderError(
+            raise runtime_service.ProviderError(
                 'AI provider HTTP 403: '
                 '{"error":{"message":"Model blocked","type":"permissions_error",'
                 '"code":"model_permission_blocked_org"},"secret":"must-not-leak"}'
