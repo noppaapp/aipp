@@ -32,10 +32,11 @@ def test_groq_adapter_uses_server_side_key_and_openai_compatible_api(monkeypatch
     assert captured["payload"]["response_format"] == {"type": "json_object"}
     assert captured["payload"]["max_completion_tokens"] == 2048
     assert "max_tokens" not in captured["payload"]
+    assert captured["payload"]["temperature"] == 0.6
     assert captured["payload"]["include_reasoning"] is False
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["messages"] == [
-        {"role": "user", "content": "stay evidence-based\\n\\nanalyze"}
+        {"role": "user", "content": "stay evidence-based\n\nanalyze"}
     ]
 
 
