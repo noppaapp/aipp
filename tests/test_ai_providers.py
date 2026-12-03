@@ -78,7 +78,7 @@ def test_transport_error_becomes_provider_error_for_fallback(monkeypatch):
 
 
 
-def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch):
+def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch, capsys):
     import project_intelligence_ai as semantic
 
     monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
@@ -128,3 +128,8 @@ def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch
         ("groq", "openai/gpt-oss-120b"),
     ]
     assert all(provider in {"gemini", "groq"} for provider, _ in calls)
+    telemetry = capsys.readouterr().out
+    assert 'event=provider_attempt provider=gemini' in telemetry
+    assert 'outcome=FAILED' in telemetry
+    assert 'event=provider_attempt provider=groq' in telemetry
+    assert 'outcome=SUCCESS' in telemetry
