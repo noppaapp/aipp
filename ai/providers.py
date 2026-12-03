@@ -52,7 +52,7 @@ def _post_json(url, headers, payload, timeout=None):
                 continue
             # Provider response details are useful for quota fallback telemetry,
             # but never include request headers or API keys.
-            raise ProviderError(f"AI provider HTTP {exc.code}: {detail[:1000]}") from exc
+            raise ProviderError(f"AI provider HTTP {exc.code}: {detail[:4096]}") from exc
         except (URLError, TimeoutError, OSError) as exc:
             # Convert transport failures to ProviderError so the router can try
             # the next configured provider instead of aborting the whole scan.

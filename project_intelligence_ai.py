@@ -144,18 +144,55 @@ def _telemetry(**fields):
 
 
 def _safe_provider_error_hint(detail):
-    """Extract a short provider error message without logging response payloads."""
-    marker = "HTTP "
-    if marker not in detail:
+    """Extract allowlisted provider error fields without logging response payloads."""
+    if "HTTP " not in detail:
         return ""
     try:
         body = detail.split(":", 1)[1].strip()
         payload = json.loads(body)
-        error = payload.get("error", payload) if isinstance(payload, dict) else {}
-        message = error.get("message") or error.get("type") or error.get("code") or ""
-        if not isinstance(message, str):
-            message = str(message)
-        return " ".join(message.split())[:180]
+        if not isinstance(payload, dict):
+            return ""
+
+        error = payload.get("error", payload)
+        parts = []
+
+        def add(value):
+            if isinstance(value, (str, int, float)):
+                text = " ".join(str(value).split())
+                if text and text not in parts:
+                    parts.append(text)
+
+        if isinstance(error, str):
+            add(error)
+        elif isinstance(error, dict):
+            add(error.get("message"))
+            add(error.get("type"))
+            add(error.get("code"))
+            add(error.get("status"))
+
+            metadata = error.get("metadata")
+            if isinstance(metadata, dict):
+                add(metadata.get("error_type"))
+                add(metadata.get("provider_code"))
+
+            for item in error.get("details", []):
+                if not isinstance(item, dict):
+                    continue
+                add(item.get("reason"))
+                detail_metadata = item.get("metadata")
+                if isinstance(detail_metadata, dict):
+                    add(detail_metadata.get("reason"))
+                    add(detail_metadata.get("model"))
+                    add(detail_metadata.get("quotaResetDelay"))
+
+            for item in error.get("errors", []):
+                if isinstance(item, dict):
+                    add(item.get("reason"))
+                    add(item.get("message"))
+        else:
+            add(payload.get("message"))
+
+        return " | ".join(parts)[:180]
     except (ValueError, TypeError, AttributeError):
         return ""
 
