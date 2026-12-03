@@ -599,10 +599,10 @@ def groq_provider_smoke_test():
     try:
         result = configured_adapter("groq").execute(model, {
             "capabilities": ("text",),
-            "system": "Reply with exactly AIPP_OK. Do not add punctuation or explanation.",
             "prompt": "Reply with exactly the text AIPP_OK and nothing else.",
             "json_output": False,
-            "max_output_tokens": 16,
+            "max_output_tokens": 128,
+            "reasoning_effort": "low",
         })
         elapsed_ms = int((time.monotonic() - started) * 1000)
         if not isinstance(result, str) or result.strip() != "AIPP_OK":
