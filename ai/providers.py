@@ -5,6 +5,7 @@ the runtime explicitly enables semantic analysis and a matching key exists.
 """
 import json
 import os
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -28,18 +29,34 @@ def _post_json(url, headers, payload, timeout=None):
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        # Provider response details are useful for quota fallback telemetry,
-        # but never include request headers or API keys.
-        raise ProviderError(f"AI provider HTTP {exc.code}: {detail[:1000]}") from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        # Convert transport failures to ProviderError so the router can try
-        # the next configured provider instead of aborting the whole scan.
-        raise ProviderError(f"AI provider request failed: {type(exc).__name__}") from exc
+    # Retry only transient upstream failures. A 429 without an explicit
+    # Retry-After may represent an exhausted daily quota, so do not loop it.
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            delay = None
+            if attempt < 2 and exc.code in {500, 502, 503, 504}:
+                delay = 2 ** attempt
+            elif attempt < 2 and exc.code == 429:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after and "quota" not in detail.lower():
+                    try:
+                        delay = min(3.0, max(0.0, float(retry_after)))
+                    except (TypeError, ValueError):
+                        delay = None
+            if delay is not None:
+                time.sleep(delay)
+                continue
+            # Provider response details are useful for quota fallback telemetry,
+            # but never include request headers or API keys.
+            raise ProviderError(f"AI provider HTTP {exc.code}: {detail[:1000]}") from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            # Convert transport failures to ProviderError so the router can try
+            # the next configured provider instead of aborting the whole scan.
+            raise ProviderError(f"AI provider request failed: {type(exc).__name__}") from exc
 
 
 def _task_prompt(task):
