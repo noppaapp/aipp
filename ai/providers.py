@@ -79,13 +79,14 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
         # Groq GPT-OSS uses max_completion_tokens and includes reasoning by
         # default. Suppress reasoning so AIPP consumes only the final answer.
         payload["max_completion_tokens"] = payload.pop("max_tokens")
+        payload["temperature"] = 0.6
         payload["include_reasoning"] = False
         effort = task.get("reasoning_effort")
         if effort in {"low", "medium", "high"}:
             payload["reasoning_effort"] = effort
         # Groq recommends putting instructions in the user message for GPT-OSS.
         if system:
-            prompt = f"{system}\\n\\n{prompt}"
+            prompt = f"{system}\n\n{prompt}"
     elif system:
         payload["messages"].append({"role": "system", "content": system})
     payload["messages"].append({"role": "user", "content": prompt})
