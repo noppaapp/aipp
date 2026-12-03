@@ -3,8 +3,11 @@
 The model proposes. The deterministic layer validates structure and preserves
 the Authority Gate. No AI output is ever auto-approved or executed.
 """
+import copy
+import hashlib
 import json
 import os
+import threading
 
 from ai.executor import execute, ExecutionResult
 from ai.providers import configured_adapter, ProviderError
@@ -21,6 +24,13 @@ Never invent files, quotes, tasks, dates, or project facts.
 Do not approve, execute, or mutate anything.
 Every proposal must have at least one exact evidence quote from supplied material.
 """
+
+# Checkpoints contain validated model outputs only. Source document text is never
+# written to disk or Drive; the checkpoint lifetime is the current process.
+SEMANTIC_PIPELINE_VERSION = "semantic-resume-v1"
+_SEMANTIC_CHECKPOINTS = {}
+_SEMANTIC_CHECKPOINTS_LOCK = threading.Lock()
+
 
 def _bounded_text(documents, limit=60000):
     chunks, used = [], 0
@@ -218,7 +228,7 @@ def _safe_provider_error_hint(detail):
         return "empty_error_response"
 
 
-def analyze_with_ai(documents):
+def analyze_with_ai(documents, cache_key=None):
     """Analyze all chunks while preserving an explicit completeness contract."""
     if os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() not in {"1", "true", "yes", "on"}:
         _telemetry(enabled=False, available=False, status="DISABLED", reason="semantic_analysis_disabled")
@@ -262,6 +272,55 @@ def analyze_with_ai(documents):
                     "reason": "No configured AI provider key"}
 
         ordered = sorted(registry, key=lambda model: model.priority, reverse=True)
+        cache_scope = str(cache_key or "").strip()
+        if cache_scope:
+            fingerprint_material = {
+                "version": SEMANTIC_PIPELINE_VERSION,
+                "system": SYSTEM,
+                "chunks": chunks,
+                "models": [
+                    {
+                        "provider": model.provider,
+                        "model": model.model,
+                        "priority": model.priority,
+                    }
+                    for model in ordered
+                ],
+            }
+            fingerprint = hashlib.sha256(
+                json.dumps(fingerprint_material, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            with _SEMANTIC_CHECKPOINTS_LOCK:
+                checkpoint = _SEMANTIC_CHECKPOINTS.get(cache_scope)
+                if not isinstance(checkpoint, dict) or checkpoint.get("fingerprint") != fingerprint:
+                    checkpoint = {"fingerprint": fingerprint, "partials": {}}
+                    _SEMANTIC_CHECKPOINTS[cache_scope] = checkpoint
+                complete_result = checkpoint.get("complete_result")
+                cached_partials = copy.deepcopy(checkpoint.get("partials", {}))
+            if isinstance(complete_result, dict):
+                _telemetry(
+                    enabled=True, available=True, status="COMPLETE",
+                    cache="HIT", batches=len(chunks), expected_batches=len(chunks),
+                    documents=len(documents),
+                )
+                return copy.deepcopy(complete_result)
+            partials.extend(
+                sorted(cached_partials.values(), key=lambda item: int(item.get("batch", 0)))
+            )
+            if partials:
+                _telemetry(
+                    event="checkpoint_resume",
+                    completed_batches=sorted(item.get("batch") for item in partials),
+                    expected_batches=len(chunks),
+                )
+
+        def persist_partial(partial):
+            if not cache_scope:
+                return
+            with _SEMANTIC_CHECKPOINTS_LOCK:
+                checkpoint = _SEMANTIC_CHECKPOINTS.get(cache_scope)
+                if isinstance(checkpoint, dict):
+                    checkpoint.setdefault("partials", {})[str(partial["batch"])] = copy.deepcopy(partial)
 
         def run_model(prompt):
             errors = []
@@ -306,7 +365,10 @@ def analyze_with_ai(documents):
                     unavailable_models.add((provider, model_spec.model))
             raise ProviderError("all configured AI providers failed: " + " | ".join(errors))
 
+        completed_before_call = {item.get("batch") for item in partials}
         for index, chunk in enumerate(chunks, start=1):
+            if index in completed_before_call:
+                continue
             prompt = (
                 f"Analyze workspace batch {index}/{len(chunks)} as evidence for one coherent project. "
                 "Do not treat this batch as the whole workspace. Identify concrete contradictions, "
@@ -317,13 +379,15 @@ def analyze_with_ai(documents):
             try:
                 result = run_model(prompt)
                 batch_validated = _validate(result.output, documents)
-                partials.append({
+                partial = {
                     "batch": index,
                     "provider": result.provider,
                     "model": result.model,
                     "findings": batch_validated["findings"],
                     "proposals": batch_validated["proposals"],
-                })
+                }
+                partials.append(partial)
+                persist_partial(partial)
             except (ProviderError, ValueError, TypeError, KeyError, IndexError) as exc:
                 failed_batches.append(index)
                 batch_errors.append(f"batch={index}:{type(exc).__name__}:{str(exc)[:240]}")
@@ -390,13 +454,19 @@ def analyze_with_ai(documents):
                        provider=final_result.provider, model=final_result.model,
                        batches=len(chunks), expected_batches=len(chunks), documents=len(documents),
                        findings=len(final_validated["findings"]), proposals=len(final_validated["proposals"]))
-            return {
+            complete_result = {
                 "enabled": True, "available": True, "status": "COMPLETE", "complete": True,
                 "provider": final_result.provider, "model": final_result.model,
                 "batches": len(chunks), "expected_batches": len(chunks),
                 "documents": len(documents), "findings": final_validated["findings"],
                 "proposals": final_validated["proposals"],
             }
+            if cache_scope:
+                with _SEMANTIC_CHECKPOINTS_LOCK:
+                    checkpoint = _SEMANTIC_CHECKPOINTS.get(cache_scope)
+                    if isinstance(checkpoint, dict):
+                        checkpoint["complete_result"] = copy.deepcopy(complete_result)
+            return complete_result
         except (ProviderError, ValueError, TypeError, KeyError, IndexError) as synthesis_error:
             merged = merge_partials()
             _telemetry(enabled=True, available=True, status="PARTIAL",
