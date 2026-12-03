@@ -143,6 +143,23 @@ def _telemetry(**fields):
     print(f"AIPP_AI_SEMANTIC {safe}", flush=True)
 
 
+def _safe_provider_error_hint(detail):
+    """Extract a short provider error message without logging response payloads."""
+    marker = "HTTP "
+    if marker not in detail:
+        return ""
+    try:
+        body = detail.split(":", 1)[1].strip()
+        payload = json.loads(body)
+        error = payload.get("error", payload) if isinstance(payload, dict) else {}
+        message = error.get("message") or error.get("type") or error.get("code") or ""
+        if not isinstance(message, str):
+            message = str(message)
+        return " ".join(message.split())[:180]
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
 def analyze_with_ai(documents):
     """Analyze all chunks while preserving an explicit completeness contract."""
     if os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() not in {"1", "true", "yes", "on"}:
@@ -221,7 +238,8 @@ def analyze_with_ai(documents):
                     )
                     _telemetry(event="provider_attempt", provider=provider,
                                model=model_spec.model, outcome="FAILED",
-                               error_type=type(exc).__name__, http_status=http_status)
+                               error_type=type(exc).__name__, http_status=http_status,
+                               error_hint=_safe_provider_error_hint(detail))
                     # A specific provider/model pair is quarantined for this scan after a
                     # transport, quota, response-shape, or JSON failure. Other
                     # models from the same provider remain eligible, so a
