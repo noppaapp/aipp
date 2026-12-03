@@ -17,14 +17,48 @@ def test_groq_adapter_uses_server_side_key_and_openai_compatible_api(monkeypatch
     monkeypatch.setattr(providers, "_post_json", fake_post)
     result = providers.GroqAdapter().execute(
         next(model for model in DEFAULT_MODELS if model.provider == "groq"),
-        {"prompt": "analyze", "system": "stay evidence-based", "json_output": True},
+        {
+            "prompt": "analyze",
+            "system": "stay evidence-based",
+            "json_output": True,
+            "max_output_tokens": 2048,
+            "reasoning_effort": "low",
+        },
     )
 
     assert result == {"findings": [], "proposals": []}
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer test-groq-key"
     assert captured["payload"]["response_format"] == {"type": "json_object"}
+    assert captured["payload"]["max_completion_tokens"] == 2048
+    assert "max_tokens" not in captured["payload"]
+    assert captured["payload"]["include_reasoning"] is False
+    assert captured["payload"]["reasoning_effort"] == "low"
+    assert captured["payload"]["messages"] == [
+        {"role": "user", "content": "stay evidence-based\\n\\nanalyze"}
+    ]
 
+
+
+def test_groq_gpt_oss_uses_final_answer_mode_for_plain_text(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    captured = {}
+
+    def fake_post(url, headers, payload):
+        captured.update(url=url, headers=headers, payload=payload)
+        return {"choices": [{"message": {"content": "AIPP_OK"}}]}
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    result = providers.GroqAdapter().execute(
+        next(model for model in DEFAULT_MODELS if model.provider == "groq"),
+        {"prompt": "check", "max_output_tokens": 128, "reasoning_effort": "low"},
+    )
+
+    assert result == "AIPP_OK"
+    assert captured["payload"]["max_completion_tokens"] == 128
+    assert captured["payload"]["include_reasoning"] is False
+    assert captured["payload"]["reasoning_effort"] == "low"
+    assert captured["payload"]["messages"] == [{"role": "user", "content": "check"}]
 
 def test_openrouter_adapter_uses_configured_key_and_endpoint(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
