@@ -435,6 +435,33 @@ def read_file_text(token, file_info):
     return None
 
 
+
+def project_boot_safe_diagnostics(text):
+    """Return parser-compatibility signals without exposing canonical file content."""
+    lines = str(text or "").splitlines()
+    return {
+        "line_count": len(lines),
+        "character_count": len(str(text or "")),
+        "project_heading": any(line.startswith("# PROJECT_BOOT:") for line in lines),
+        "workspace_status_field": any("**Workspace Status:**" in line for line in lines),
+        "active_state_field": any("**Active State:**" in line for line in lines),
+        "task_table_rows": sum(
+            1 for line in lines
+            if line.lstrip().startswith("|")
+            and len([cell for cell in line.strip().strip("|").split("|")]) >= 4
+        ),
+    }
+
+def log_project_boot_safe_diagnostics(text):
+    """Log only structural booleans/counts; never log canonical content."""
+    result = project_boot_safe_diagnostics(text)
+    print(
+        "DRIVE_PROJECT_BOOT_STRUCTURE "
+        + " ".join(f"{key}={value}" for key, value in result.items()),
+        flush=True,
+    )
+    return result
+
 def _publish_env_value(name, value, label, missing_message):
     """Publish an ephemeral Actions variable and mask its value in job logs."""
     encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
@@ -764,6 +791,7 @@ def main():
     boot_text = read_file_text(token, boot_info)
     if boot_text is None:
         raise RuntimeError("HALT: PROJECT_BOOT.md could not be read from Google Drive")
+    log_project_boot_safe_diagnostics(boot_text)
     publish_boot_to_runtime_env(boot_text)
 
     authority_info = find_authority_log(token, folder_id)
