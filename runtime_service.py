@@ -421,12 +421,12 @@ def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persist
 
 @app.get("/health")
 def health():
+    # Public liveness endpoint: expose no OAuth or credential-derived identifiers.
     return jsonify(
         {
             "ok": True,
             "runner": "AIPP Standalone Cloud Runtime",
             "source": "Google Drive",
-            "oauth_client_fingerprint": _oauth_client_fingerprint(),
         }
     )
 
@@ -501,7 +501,9 @@ def diagnostics():
         "providers": providers,
         "configured_provider_count": sum(providers.values()),
         "fallback_order": ["gemini", "groq", "openrouter", "claude"],
+        "aipp_drive_configured": bool(os.environ.get("GDRIVE_FOLDER_ID", "").strip()),
         "noppa_drive_configured": bool(os.environ.get("NOPPA_GDRIVE_FOLDER_ID", "").strip()),
+        "authority_gate_configured": bool(os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip()),
     })
 
 
