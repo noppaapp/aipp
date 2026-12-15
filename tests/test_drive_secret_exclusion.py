@@ -65,12 +65,14 @@ def test_project_boot_safe_diagnostics_does_not_emit_source_content(capsys):
     assert "Private project wording" not in output
     assert "AIPP RUNTIME BOOT" not in output
 
-def test_drive_runtime_main_publishes_candidates_from_its_existing_discovery(monkeypatch):
-    import aipp_drive_runtime as drive
-
-    calls = {"discover": 0, "publish": []}
+def test_drive_runtime_main_publishes_discovery_and_project_intelligence(monkeypatch):
+    calls = {"discover": 0, "tasks": [], "intelligence": []}
     boot_info = {"id": "boot-id", "name": "PROJECT_BOOT.md"}
     candidates = [{"id": "task-file", "name": "tasks.md", "task_ids": ["TASK-01"]}]
+    documents = [{"id": "doc-1", "name": "brief.md", "text": "Next step: verify."}]
+    scan_summary = {"files_scanned": 1, "documents_read": 1}
+    deterministic = {"findings": [], "proposals": []}
+    semantic = {"enabled": True, "available": False, "status": "UNAVAILABLE", "complete": False}
 
     monkeypatch.setenv("GDRIVE_FOLDER_ID", "folder")
     monkeypatch.setattr(drive, "get_access_token", lambda: "access")
@@ -80,18 +82,31 @@ def test_drive_runtime_main_publishes_candidates_from_its_existing_discovery(mon
     monkeypatch.setattr(drive, "find_authority_log", lambda *_: None)
     monkeypatch.setattr(drive, "publish_authority_to_runtime_env", lambda _text: None)
 
-    def discover(*_args, **_kwargs):
+    def discover(*_args, **kwargs):
         calls["discover"] += 1
-        return candidates
+        assert kwargs.get("include_documents") is True
+        return candidates, documents, scan_summary
 
     monkeypatch.setattr(drive, "discover_task_candidates", discover)
+    monkeypatch.setattr(drive, "analyze_documents", lambda value: deterministic)
+    monkeypatch.setattr(drive, "analyze_with_ai", lambda value, cache_key=None: semantic)
+    monkeypatch.setattr(drive, "build_project_boot_structure_review_proposal", lambda *_: None)
     monkeypatch.setattr(
         drive,
         "publish_task_candidates_to_runtime_env",
-        lambda value: calls["publish"].append(value),
+        lambda value: calls["tasks"].append(value),
+    )
+    monkeypatch.setattr(
+        drive,
+        "publish_project_intelligence_to_runtime_env",
+        lambda value: calls["intelligence"].append(value),
     )
 
     drive.main()
 
     assert calls["discover"] == 1
-    assert calls["publish"] == [candidates]
+    assert calls["tasks"] == [candidates]
+    assert len(calls["intelligence"]) == 1
+    assert calls["intelligence"][0]["drive_scan"] == scan_summary
+    assert calls["intelligence"][0]["semantic"] == semantic
+    assert calls["intelligence"][0]["project_scopes"]["AIPP"]["documents_scanned"] == 1
