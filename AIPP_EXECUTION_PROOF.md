@@ -74,3 +74,21 @@ Verified final branch commit: b0695eec4146d9fe57bf66b352547fe7976584a3
 - No merge, Render deploy, canonical Drive write, human approval, or production Noppa task was performed.
 
 This verifies the feature branch test suite and isolated GitHub integration. It does not upgrade live production execution status beyond PARTIAL.
+
+
+## 2026-12-15 Python 3.13 live AIPP Pipeline proof
+
+Workflow run: https://github.com/noppaapp/aipp/actions/runs/49573237524  
+Branch commit: 5589035d9fb0de3cd5b8cfebe8acc6b4e00ded6c
+
+Verified:
+- Python 3.13 dependency installation completed.
+- Canonical PROJECT_BOOT.md was found and transported through GITHUB_ENV with ephemeral storage semantics.
+- AIPP Drive discovery reported 24 files, 23 readable, 1 unreadable, 3 folders, and 0 task candidates.
+- The runner completed without error and returned PROPOSAL_READY, but active_project, workspace_status, and active_state were null.
+- The only surfaced proposal was review-only: workspace_review_required. It was not approved or executed.
+- Session continuation tests passed (3 passed).
+- The bounded external GitHub proof passed.
+- EPHEMERAL_STATE_ASSERTION=PASS.
+
+This is a successful Python 3.13 pipeline execution and a live read-only AIPP Drive scan. It is not a successful Noppa production execution. The canonical Drive bootstrap remains incomplete for the parser, no actionable production task was discovered, and no signed approval or production artifact was created. The pipeline was returned to its production-only main trigger after this one-time branch verification.
