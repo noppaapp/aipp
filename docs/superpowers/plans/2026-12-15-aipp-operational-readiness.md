@@ -53,8 +53,10 @@ Interfaces:
 - Keep the pipeline contents: write permission only because its existing proof step creates and deletes a temporary branch.
 
 - [ ] Update the two workflow Python versions.
-- [ ] Reduce CI workflow permission to read-only.
-- [ ] Push the branch and inspect the fresh GitHub Actions CI result.
+- [ ] Reduce the default CI job permission to contents: read.
+- [ ] Gate the real external GitHub integration test behind AIPP_RUN_EXTERNAL_GITHUB_TESTS.
+- [ ] Run that single integration test in a separate contents: write job; keep the normal full-suite job read-only.
+- [ ] Push the branch and inspect both fresh GitHub Actions jobs.
 - [ ] Confirm all test jobs complete successfully on Python 3.13.
 
 ### Task 3: Truthful readiness evidence
