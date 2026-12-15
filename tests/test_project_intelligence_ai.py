@@ -312,7 +312,7 @@ def test_document_chunks_respect_default_request_bound_without_losing_source_tex
     source = "A" * 25000
     documents = [{"name": "large.md", "text": source}]
     chunks = module._document_chunks(documents)
-    expected = f'<document file_name="large.md">\\n{source}\\n</document>\\n'
+    expected = f'<document file_name="large.md">\n{source}\n</document>\n'
     assert len(chunks) > 1
     assert all(len(chunk) <= 10000 for chunk in chunks)
     assert "".join(chunks) == expected
