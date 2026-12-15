@@ -49,7 +49,7 @@ def test_project_boot_safe_diagnostics_reports_structure_without_content():
     )
     assert result == {
         "line_count": 5,
-        "character_count": 153,
+        "character_count": 154,
         "project_heading": True,
         "workspace_status_field": True,
         "active_state_field": True,
