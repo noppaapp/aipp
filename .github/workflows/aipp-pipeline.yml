@@ -2,7 +2,7 @@ name: AIPP Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/aipp-operational-readiness]
     paths:
       - "AIPP.md"
       - "aipp_*.py"
