@@ -12,6 +12,9 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
+from project_intelligence import analyze_documents, build_project_boot_structure_review_proposal
+from project_intelligence_ai import analyze_with_ai
+
 try:
     from pypdf import PdfReader
 except ImportError:
@@ -501,6 +504,15 @@ def publish_task_candidates_to_runtime_env(candidates):
     )
 
 
+def publish_project_intelligence_to_runtime_env(intelligence):
+    """Pass validated project findings/proposals through masked ephemeral Actions transport."""
+    value = json.dumps(intelligence, ensure_ascii=False, separators=(",", ":"))
+    _publish_env_value(
+        "AIPP_PROJECT_INTELLIGENCE_B64", value, "DRIVE_PROJECT_INTELLIGENCE",
+        "HALT: GITHUB_ENV is unavailable; refusing to persist project intelligence",
+    )
+
+
 def _drive_metadata_signature(file_info):
     """Stable metadata fingerprint; never includes downloaded document content."""
     fields = (
@@ -803,10 +815,46 @@ def main():
     else:
         publish_authority_to_runtime_env("")
 
-    # Publish candidates from this scan. The workflow must not rescan Drive
-    # in a second bridge step, which can time out on the same large workspace.
-    candidates = discover_task_candidates(token, folder_id)
+    # One Drive scan supplies task discovery and both deterministic/semantic
+    # project intelligence. Do not rescan the workspace in a later workflow step.
+    candidates, documents, scan_summary = discover_task_candidates(
+        token, folder_id, include_documents=True
+    )
     publish_task_candidates_to_runtime_env(candidates)
+
+    intelligence = analyze_documents(documents)
+    intelligence["drive_scan"] = scan_summary
+    intelligence["project_scopes"] = {
+        "AIPP": {
+            "configured": True,
+            "documents_scanned": len(documents),
+            "status": "SCANNED",
+        }
+    }
+    semantic = analyze_with_ai(documents, cache_key=f"AIPP:{folder_id}")
+    intelligence["semantic"] = semantic
+    if semantic.get("available"):
+        intelligence["proposals"].extend(semantic.get("proposals", []))
+        intelligence["findings"].extend(semantic.get("findings", []))
+
+    boot_review = build_project_boot_structure_review_proposal(boot_text, boot_info.get("id"))
+    if boot_review:
+        intelligence["findings"].append({
+            "type": "project_boot_incomplete",
+            "file_name": PROJECT_BOOT,
+            "evidence": boot_review["evidence"],
+        })
+        intelligence["proposals"].append(boot_review)
+
+    publish_project_intelligence_to_runtime_env(intelligence)
+    print(
+        "DRIVE_PROJECT_INTELLIGENCE_READY "
+        f"documents={len(documents)} findings={len(intelligence.get('findings', []))} "
+        f"proposals={len(intelligence.get('proposals', []))} "
+        f"semantic_status={semantic.get('status', 'UNKNOWN')} "
+        f"semantic_complete={semantic.get('complete', False)}",
+        flush=True,
+    )
     print(f"DRIVE_RECONCILIATION_READY candidates={len(candidates)} authority_gate=REQUIRED")
     print("DRIVE_CANONICAL_STATE_READY source=PROJECT_BOOT.md authority_source=AUTHORITY_LOG.md runtime_state=purely_ephemeral")
 
