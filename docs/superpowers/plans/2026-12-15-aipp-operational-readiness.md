@@ -29,7 +29,7 @@
 
 ### Task 1: Runtime diagnostics and public health privacy
 
-Files: tests/test_provider_diagnostics.py, runtime_service.py
+Files: tests/test_provider_diagnostics.py, runtime_service.py, tests/test_panel.py, panel/index.html
 
 Interfaces:
 - GET /api/diagnostics remains authenticated and read-only.
