@@ -110,3 +110,4 @@ def test_drive_runtime_main_publishes_discovery_and_project_intelligence(monkeyp
     assert calls["intelligence"][0]["drive_scan"] == scan_summary
     assert calls["intelligence"][0]["semantic"] == semantic
     assert calls["intelligence"][0]["project_scopes"]["AIPP"]["documents_scanned"] == 1
+    assert calls["intelligence"][0]["project_scopes"]["NOPPA"]["status"] == "NOT_CONFIGURED"
