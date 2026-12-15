@@ -37,11 +37,11 @@ Interfaces:
 - Preserve existing noppa_drive_configured and provider-presence fields.
 - GET /health remains public and returns liveness only; remove oauth_client_fingerprint.
 
-- [ ] Add tests asserting both readiness booleans reflect environment presence and no secret value is serialized.
-- [ ] Add a test asserting public /health omits oauth_client_fingerprint.
-- [ ] Run targeted tests and confirm expected failures.
-- [ ] Implement minimal runtime changes.
-- [ ] Run targeted tests and then the full pytest suite.
+- [x] Add tests asserting both readiness booleans reflect environment presence and no secret value is serialized.
+- [x] Add a test asserting public /health omits oauth_client_fingerprint.
+- [x] Run targeted tests and confirm expected failures.
+- [x] Implement minimal runtime changes.
+- [x] Run targeted tests and then the full pytest suite.
 
 ### Task 2: Reproducible Python runtime and least-privilege CI
 
@@ -52,12 +52,12 @@ Interfaces:
 - Set CI workflow permissions to contents: read.
 - Keep the pipeline contents: write permission only because its existing proof step creates and deletes a temporary branch.
 
-- [ ] Update the two workflow Python versions.
-- [ ] Reduce the default CI job permission to contents: read.
-- [ ] Gate the real external GitHub integration test behind AIPP_RUN_EXTERNAL_GITHUB_TESTS.
-- [ ] Run that single integration test in a separate contents: write job; keep the normal full-suite job read-only.
-- [ ] Push the branch and inspect both fresh GitHub Actions jobs.
-- [ ] Confirm all test jobs complete successfully on Python 3.13.
+- [x] Update the two workflow Python versions.
+- [x] Reduce the default CI job permission to contents: read.
+- [x] Gate the real external GitHub integration test behind AIPP_RUN_EXTERNAL_GITHUB_TESTS.
+- [x] Run that single integration test in a separate contents: write job; keep the normal full-suite job read-only.
+- [x] Push the branch and inspect both fresh GitHub Actions jobs.
+- [x] Confirmed on final feature-branch head: 161 passed, 1 skipped in the read-only job; 1 real GitHub integration test passed in the write-enabled job. The updated AIPP Pipeline is configured for Python 3.13 but has not yet run against main.
 
 ### Task 3: Truthful readiness evidence
 
@@ -68,18 +68,18 @@ Interfaces:
 - Retain PARTIAL for live execution until every external gate is independently evidenced.
 - Do not rewrite historical test counts, commit IDs, or prior scan results as current facts.
 
-- [ ] Update readiness gate to include canonical Drive bootstrap validation, authenticated panel validation, signed human approval, controlled execution, and artifact verification.
-- [ ] Record current known blockers and checks not run in this branch.
-- [ ] Review the diff for claims that exceed available evidence.
+- [x] Update readiness gate to include canonical Drive bootstrap validation, authenticated panel validation, signed human approval, controlled execution, and artifact verification.
+- [x] Record current known blockers and checks not run in this branch.
+- [x] Review the diff for claims that exceed available evidence.
 
 ### Task 4: Final verification and handoff
 
 Files: no additional production files unless a failing verification requires a scoped fix.
 
-- [ ] Inspect the complete branch diff.
-- [ ] Verify CI status for the exact branch head.
-- [ ] Confirm no canonical protocol, secrets, or Drive content changed.
-- [ ] Report remaining live gates and do not merge/deploy without a separate explicit operator decision.
+- [x] Inspect the complete branch diff.
+- [x] Verified exact branch head b0695eec4146d9fe57bf66b352547fe7976584a3: both CI jobs succeeded.
+- [x] Confirm no canonical protocol, secrets, or Drive content changed.
+- [x] Remaining live gates are recorded in AIPP_FINAL_READINESS.md. No merge or deploy was performed.
 
 ## Execution boundary
 This branch may be pushed and tested. Production deployment, main-branch merge, Render configuration changes, Google Drive canonical-file changes, and any signed approval or production task remain outside this plan.
