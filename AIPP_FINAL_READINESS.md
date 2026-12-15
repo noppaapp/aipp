@@ -1,6 +1,6 @@
 # AIPP Final Readiness
 
-**Status as of 2026-12-15: CODE / CI BASELINE VERIFIED; LIVE OPERATIONAL READINESS PARTIAL.**
+**Status as of 2026-12-15: FEATURE-BRANCH CODE / CI VERIFIED; MAIN PIPELINE AND LIVE OPERATIONAL READINESS PARTIAL.**
 
 ## 1. Readiness layers
 
@@ -9,7 +9,7 @@ AIPP has separate readiness gates. Passing a lower gate does not imply that a hi
 | Gate | Evidence required | Current status |
 |---|---|---|
 | Protocol and architecture | Frozen AIPP v1.1.1 specification and architecture boundaries | VERIFIED |
-| Repository tests | Full pytest suite on the production Python minor version | VERIFIED on the last recorded main commit; revalidation required after runtime alignment |
+| Repository tests | Full pytest suite on the production Python minor version | VERIFIED on feature branch cb9c1f7: 161 passed, 1 skipped; separate write-enabled GitHub integration job: 1 passed |
 | GitHub pipeline | Latest main pipeline green, including Drive read, session continuation, runner execution and ephemeral-state assertion | VERIFIED on 2026-12-03 only |
 | Render deployment | Current deploy live and authenticated panel/runtime health verified | PARTIAL; deploy records exist, authenticated operator flow not rechecked |
 | Canonical Drive bootstrap | Live canonical PROJECT_BOOT.md passes the AIPP parser and identifies the active workspace/state | BLOCKED / REVIEW REQUIRED by the last recorded execution proof |
@@ -44,7 +44,7 @@ AIPP must not be declared fully operational until all of the following are indep
 ## 4. Latest known evidence
 
 - Repository main commit at the time of this report: 03669365437f1f7d1f63ac0fe8ba504dba215b90.
-- GitHub Actions CI and AIPP Pipeline were successful on 2026-12-03.
+- GitHub Actions CI and AIPP Pipeline on main were successful on 2026-12-03. The operational-readiness feature branch was separately verified on Python 3.13 on 2026-12-15: 161 tests passed, 1 skipped in the read-only suite, and the separate real GitHub integration test passed. The updated AIPP Pipeline has not yet run on main.
 - The last recorded AIPP execution proof remains PARTIAL.
 - That proof states that the live Drive PROJECT_BOOT.md did not contain fields required by the canonical parser, and no production task was approved or executed.
 - A read-only Render environment-name audit on 2026-12-15 found the AIPP Authority Gate public-key variable, provider-key variables, AIPP and Noppa Drive-root variables, and panel/runtime token variables configured. Secret values were not read.
