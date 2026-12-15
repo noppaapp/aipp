@@ -40,3 +40,22 @@ Set this document to `PROOF_VERIFIED` only after:
 2. The deployed panel is checked with the operator's panel token and shows the review-only state correctly.
 3. A separate controlled, human-approved task completes through the deployed runtime.
 4. The result is independently verified and the canonical Drive session/authority records match that result.
+
+
+---
+
+## 2026-12-15 operational audit addendum
+
+Status remains: PARTIAL.
+
+A read-only repository and Render audit was performed against main commit 03669365437f1f7d1f63ac0fe8ba504dba215b90.
+
+Observed:
+- The latest main CI and AIPP Pipeline runs were successful on 2026-12-03; no newer main run was present at audit time.
+- The connected Render account listed both control-panel and standalone-runtime services, with live deploy records for the same commit.
+- The Render runtime environment contains the names AIPP_AUTHORITY_PUBKEY, GDRIVE_FOLDER_ID, NOPPA_GDRIVE_FOLDER_ID, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, AIPP_RUNTIME_TOKEN and AIPP_SEMANTIC_ANALYSIS. Values were not read.
+- The last recorded live Drive proof still reports active_project=null and missing canonical parser fields in the Drive PROJECT_BOOT.md.
+- No authenticated operator-panel review, signed production approval, production task execution, or artifact verification was performed in this audit.
+- Public health endpoints could not be fetched through the available external inspection path. Render metrics returned no data in the queried interval.
+
+This addendum does not upgrade the proof status. It preserves the distinction between configured environment-variable names, successful historical CI, and verified live execution.
