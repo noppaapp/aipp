@@ -4,10 +4,17 @@ import os
 from pathlib import Path
 from datetime import datetime, timezone
 
+import pytest
+
 from aipp_authority import proposal_id, signing_message
 from aipp_runner import approve_task, continue_execution, default_state, initialize_state, request_approval
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("AIPP_RUN_EXTERNAL_GITHUB_TESTS") != "1",
+    reason="requires an explicit write-enabled GitHub integration job",
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "external_action_task.json"
