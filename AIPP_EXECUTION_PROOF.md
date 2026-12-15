@@ -59,3 +59,18 @@ Observed:
 - Public health endpoints could not be fetched through the available external inspection path. Render metrics returned no data in the queried interval.
 
 This addendum does not upgrade the proof status. It preserves the distinction between configured environment-variable names, successful historical CI, and verified live execution.
+
+
+## 2026-12-15 feature-branch verification
+
+Feature branch: feat/aipp-operational-readiness  
+Verified commit: cb9c1f778a8d3c1509b3229f1860c48e0b59acb3
+
+- Full read-only pytest job on Python 3.13: 161 passed, 1 skipped.
+- Separate write-enabled real GitHub integration job: 1 passed.
+- Both GitHub Actions jobs completed successfully.
+- The one skipped test is the real external GitHub action test, which is executed and passed in the separate write-enabled job.
+- The updated AIPP Pipeline's Python 3.13 configuration has not yet been executed on main.
+- No merge, Render deploy, canonical Drive write, human approval, or production Noppa task was performed.
+
+This verifies the feature branch test suite and isolated GitHub integration. It does not upgrade live production execution status beyond PARTIAL.
