@@ -306,3 +306,100 @@ def test_semantic_analysis_resumes_completed_batches_and_caches_complete_result(
     assert third["status"] == "COMPLETE"
     assert third["findings"] == second["findings"]
     assert adapter.calls == ["batch-1", "batch-2", "batch-2", "synthesis"]
+
+
+def test_document_chunks_respect_default_request_bound_without_losing_source_text():
+    source = "A" * 25000
+    documents = [{"name": "large.md", "text": source}]
+    chunks = module._document_chunks(documents)
+    expected = f'<document file_name="large.md">\n{source}\n</document>\n'
+    assert len(chunks) > 1
+    assert all(len(chunk) <= 10000 for chunk in chunks)
+    assert "".join(chunks) == expected
+
+
+def test_groq_semantic_requests_use_reduced_output_budget(monkeypatch):
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    class Model:
+        provider = "groq"
+        model = "openai/gpt-oss-120b"
+        priority = 100
+
+    class Adapter:
+        budgets = []
+
+        def execute(self, model_spec, task):
+            self.budgets.append(task["max_output_tokens"])
+            return {
+                "findings": [{
+                    "type": "verified_observation",
+                    "claim": "Kaynak doğrulandı.",
+                    "evidence": [{"file_name": "notes.md", "quote": "Source line exact."}],
+                }],
+                "proposals": [],
+            }
+
+    adapter = Adapter()
+    monkeypatch.setattr(module, "DEFAULT_MODELS", (Model(),))
+    monkeypatch.setattr(module, "configured_adapter", lambda _provider: adapter)
+    result = module.analyze_with_ai([{"name": "notes.md", "text": "Source line exact."}])
+
+    assert result["status"] == "COMPLETE"
+    assert adapter.budgets == [1024, 1024]
+
+
+def test_synthesis_reduces_large_batch_sets_before_final_workspace_pass(monkeypatch):
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    module._SEMANTIC_CHECKPOINTS.clear()
+
+    class Model:
+        provider = "gemini"
+        model = "flash"
+        priority = 100
+
+    class Adapter:
+        prompts = []
+
+        def execute(self, model_spec, task):
+            prompt = task["prompt"]
+            self.prompts.append(prompt)
+            if "Analyze workspace batch" in prompt:
+                claim = "Пакет doğrulandı."
+            elif "Consolidate analysis group" in prompt:
+                claim = "Ara sentez doğrulandı."
+            elif "Synthesize the ENTIRE" in prompt:
+                claim = "Genel sentez doğrulandı."
+            else:
+                raise AssertionError("Unexpected synthesis stage")
+            return {
+                "findings": [{
+                    "type": "verified_observation",
+                    "claim": claim,
+                    "evidence": [{"file_name": "notes.md", "quote": "Source line exact."}],
+                }],
+                "proposals": [],
+            }
+
+    adapter = Adapter()
+    monkeypatch.setattr(module, "_document_chunks", lambda _documents: ["one", "two", "three", "four"])
+    monkeypatch.setattr(module, "DEFAULT_MODELS", (Model(),))
+    monkeypatch.setattr(module, "configured_adapter", lambda _provider: adapter)
+    result = module.analyze_with_ai(
+        [{"name": "notes.md", "text": "Source line exact."}],
+        cache_key="hierarchical-synthesis-test",
+    )
+
+    assert result["status"] == "COMPLETE"
+    assert result["complete"] is True
+    assert sum("Analyze workspace batch" in prompt for prompt in adapter.prompts) == 4
+    assert sum("Consolidate analysis group" in prompt for prompt in adapter.prompts) == 2
+    assert sum("Synthesize the ENTIRE" in prompt for prompt in adapter.prompts) == 1
