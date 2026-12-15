@@ -27,7 +27,7 @@ Every proposal must have at least one exact evidence quote from supplied materia
 
 # Checkpoints contain validated model outputs only. Source document text is never
 # written to disk or Drive; the checkpoint lifetime is the current process.
-SEMANTIC_PIPELINE_VERSION = "semantic-resume-v1"
+SEMANTIC_PIPELINE_VERSION = "semantic-resume-v2"
 _SEMANTIC_CHECKPOINTS = {}
 _SEMANTIC_CHECKPOINTS_LOCK = threading.Lock()
 
@@ -50,7 +50,7 @@ def _bounded_text(documents, limit=60000):
     return "".join(chunks)
 
 
-def _document_chunks(documents, limit=60000):
+def _document_chunks(documents, limit=10000):
     """Split the full Drive corpus into bounded, lossless document chunks."""
     chunks, current, used = [], [], 0
     for doc in documents:
@@ -334,7 +334,7 @@ def analyze_with_ai(documents, cache_key=None):
                         "prompt": prompt,
                         "system": SYSTEM,
                         "json_output": True,
-                        "max_output_tokens": 4096,
+                        "max_output_tokens": 1024 if provider in {"groq", "openrouter"} else 2048,
                     }
                     result = ExecutionResult(
                         provider,
@@ -435,19 +435,41 @@ def analyze_with_ai(documents, cache_key=None):
             }
 
         # Only a complete first pass is eligible for cross-batch synthesis.
-        synthesis_material = json.dumps(partials, ensure_ascii=False)
-        synthesis_prompt = (
-            "Synthesize the ENTIRE supplied Google Drive workspace as one coherent project. "
-            "The following are evidence-backed findings from EVERY workspace batch. "
-            "Merge duplicates, identify cross-document relationships, distinguish current state "
-            "from historical/obsolete material, and produce only the most important actionable "
-            "project-level findings and proposals. Do not invent anything. Every final proposal "
-            "must retain an exact quote from the original supplied documents. "
-            "Explain reasons in plain language for a non-technical project owner. "
-            "Return only the required JSON.\n\n"
-            + synthesis_material
-        )
+        # Reduce at most three batch results per request to bound prompt size.
+        synthesis_items = copy.deepcopy(partials)
+        synthesis_round = 0
         try:
+            while len(synthesis_items) > 3:
+                synthesis_round += 1
+                reduced_items = []
+                for group_index in range(0, len(synthesis_items), 3):
+                    group = synthesis_items[group_index:group_index + 3]
+                    reduction_prompt = (
+                        f"Consolidate analysis group {group_index // 3 + 1} in reduction round {synthesis_round}. "
+                        "Merge duplicate findings, preserve meaningful cross-document relationships, "
+                        "and retain exact source evidence quotes. Do not invent facts. "
+                        "Return only the required JSON.\\n\\n"
+                        + json.dumps(group, ensure_ascii=False)
+                    )
+                    reduced_result = run_model(reduction_prompt)
+                    reduced_validated = _validate(reduced_result.output, documents)
+                    reduced_items.append({
+                        "findings": reduced_validated["findings"],
+                        "proposals": reduced_validated["proposals"],
+                    })
+                synthesis_items = reduced_items
+
+            synthesis_prompt = (
+                "Synthesize the ENTIRE supplied Google Drive workspace as one coherent project. "
+                "The following are evidence-backed findings from EVERY workspace batch. "
+                "Merge duplicates, identify cross-document relationships, distinguish current state "
+                "from historical/obsolete material, and produce only the most important actionable "
+                "project-level findings and proposals. Do not invent anything. Every final proposal "
+                "must retain an exact quote from the original supplied documents. "
+                "Explain reasons in plain language for a non-technical project owner. "
+                "Return only the required JSON.\\n\\n"
+                + json.dumps(synthesis_items, ensure_ascii=False)
+            )
             final_result = run_model(synthesis_prompt)
             final_validated = _validate(final_result.output, documents)
             _telemetry(enabled=True, available=True, status="COMPLETE",
