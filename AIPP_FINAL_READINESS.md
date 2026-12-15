@@ -9,7 +9,7 @@ AIPP has separate readiness gates. Passing a lower gate does not imply that a hi
 | Gate | Evidence required | Current status |
 |---|---|---|
 | Protocol and architecture | Frozen AIPP v1.1.1 specification and architecture boundaries | VERIFIED |
-| Repository tests | Full pytest suite on the production Python minor version | VERIFIED on feature branch cb9c1f7: 161 passed, 1 skipped; separate write-enabled GitHub integration job: 1 passed |
+| Repository tests | Full pytest suite on the production Python minor version | VERIFIED on feature branch b0695ee: 161 passed, 1 skipped; separate write-enabled GitHub integration job: 1 passed |
 | GitHub pipeline | Latest main pipeline green, including Drive read, session continuation, runner execution and ephemeral-state assertion | VERIFIED on 2026-12-03 only |
 | Render deployment | Current deploy live and authenticated panel/runtime health verified | PARTIAL; deploy records exist, authenticated operator flow not rechecked |
 | Canonical Drive bootstrap | Live canonical PROJECT_BOOT.md passes the AIPP parser and identifies the active workspace/state | BLOCKED / REVIEW REQUIRED by the last recorded execution proof |
