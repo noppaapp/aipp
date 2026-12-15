@@ -266,3 +266,16 @@ def test_panel_blocks_approval_for_review_only_project_boot_proposals():
     assert "if(isReviewOnlyProposal(currentProposal)){showReview();return;}" in html
     assert "AIPP bu kaydı onaylatmaz veya otomatik değiştirmez." in html
     assert "İNCELEME GEREKİYOR" in html
+
+
+def test_panel_readiness_uses_truthful_drive_and_authority_labels():
+    from pathlib import Path
+
+    html = (Path(panel_server.__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+    assert "readiness.aipp_drive_configured" in html
+    assert "readiness.noppa_drive_configured" in html
+    assert "readiness.authority_gate_configured" in html
+    assert "AIPP Drive tanımlı" in html
+    assert "Noppa Drive tanımlı" in html
+    assert "Yetki anahtarı tanımlı" in html
+    assert "Noppa Drive bağlı" not in html

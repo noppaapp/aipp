@@ -138,3 +138,49 @@ def test_diagnostics_rejects_invalid_runtime_token(monkeypatch):
         headers={"X-AIPP-Runtime-Token": "wrong"},
     )
     assert response.status_code == 401
+
+
+def test_diagnostics_reports_aipp_drive_and_authority_readiness_without_values(monkeypatch):
+    monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "runtime-secret")
+    monkeypatch.setenv("GDRIVE_FOLDER_ID", "aipp-folder-id")
+    monkeypatch.setenv("NOPPA_GDRIVE_FOLDER_ID", "noppa-folder-id")
+    monkeypatch.setenv("AIPP_AUTHORITY_PUBKEY", "public-key-material")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret")
+    response = runtime_service.app.test_client().get(
+        "/api/diagnostics",
+        headers={"X-AIPP-Runtime-Token": "runtime-secret"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["aipp_drive_configured"] is True
+    assert data["noppa_drive_configured"] is True
+    assert data["authority_gate_configured"] is True
+    serialized = response.get_data(as_text=True)
+    for secret in ("runtime-secret", "aipp-folder-id", "noppa-folder-id", "public-key-material", "gemini-secret"):
+        assert secret not in serialized
+
+
+def test_diagnostics_reports_missing_aipp_drive_and_authority_readiness(monkeypatch):
+    monkeypatch.setenv("AIPP_RUNTIME_TOKEN", "runtime-secret")
+    monkeypatch.delenv("GDRIVE_FOLDER_ID", raising=False)
+    monkeypatch.delenv("AIPP_AUTHORITY_PUBKEY", raising=False)
+    monkeypatch.delenv("NOPPA_GDRIVE_FOLDER_ID", raising=False)
+    response = runtime_service.app.test_client().get(
+        "/api/diagnostics",
+        headers={"X-AIPP-Runtime-Token": "runtime-secret"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["aipp_drive_configured"] is False
+    assert data["noppa_drive_configured"] is False
+    assert data["authority_gate_configured"] is False
+
+
+def test_public_health_does_not_expose_oauth_client_fingerprint():
+    response = runtime_service.app.test_client().get("/health")
+
+    assert response.status_code == 200
+    assert response.get_json()["ok"] is True
+    assert "oauth_client_fingerprint" not in response.get_json()
