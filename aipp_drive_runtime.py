@@ -837,6 +837,85 @@ def main():
         intelligence["proposals"].extend(semantic.get("proposals", []))
         intelligence["findings"].extend(semantic.get("findings", []))
 
+    # Noppa is a separate project scope. Never mix its findings or task
+    # candidates into AIPP's canonical task lifecycle.
+    noppa_folder_id = os.environ.get("NOPPA_GDRIVE_FOLDER_ID", "").strip()
+    if noppa_folder_id and noppa_folder_id != folder_id:
+        try:
+            _, noppa_documents, noppa_scan = discover_task_candidates(
+                token, noppa_folder_id, include_documents=True
+            )
+            noppa_intelligence = analyze_documents(noppa_documents)
+            for finding in noppa_intelligence.get("findings", []):
+                finding["project"] = "NOPPA"
+                for evidence in finding.get("evidence", []):
+                    evidence["project"] = "NOPPA"
+            for proposal in noppa_intelligence.get("proposals", []):
+                proposal["project"] = "NOPPA"
+                proposal["target"] = f"[NOPPA] {proposal.get('target', 'Project review')}"
+                for evidence in proposal.get("evidence", []):
+                    evidence["project"] = "NOPPA"
+
+            noppa_semantic = analyze_with_ai(
+                noppa_documents, cache_key=f"NOPPA:{noppa_folder_id}"
+            )
+            if noppa_semantic.get("available"):
+                for finding in noppa_semantic.get("findings", []):
+                    finding["project"] = "NOPPA"
+                    for evidence in finding.get("evidence", []):
+                        evidence["project"] = "NOPPA"
+                for proposal in noppa_semantic.get("proposals", []):
+                    proposal["project"] = "NOPPA"
+                    proposal["target"] = f"[NOPPA] {proposal.get('target', 'Project review')}"
+                    for evidence in proposal.get("evidence", []):
+                        evidence["project"] = "NOPPA"
+                noppa_intelligence["findings"].extend(noppa_semantic.get("findings", []))
+                noppa_intelligence["proposals"].extend(noppa_semantic.get("proposals", []))
+
+            intelligence["findings"].extend(noppa_intelligence.get("findings", []))
+            intelligence["proposals"].extend(noppa_intelligence.get("proposals", []))
+            intelligence.setdefault("project_semantic", {})["NOPPA"] = noppa_semantic
+            intelligence["project_scopes"]["NOPPA"] = {
+                "configured": True,
+                "documents_scanned": len(noppa_documents),
+                "status": "SCANNED",
+                "drive_scan": noppa_scan,
+                "findings": len(noppa_intelligence.get("findings", [])),
+                "proposals": len(noppa_intelligence.get("proposals", [])),
+                "ai_status": noppa_semantic.get("status", "UNKNOWN"),
+            }
+            print(
+                "NOPPA_DRIVE_DISCOVERY "
+                f"files={noppa_scan.get('files_scanned', 0)} "
+                f"readable={noppa_scan.get('documents_read', len(noppa_documents))} "
+                f"findings={len(noppa_intelligence.get('findings', []))} "
+                f"proposals={len(noppa_intelligence.get('proposals', []))} "
+                f"ai={noppa_semantic.get('status', 'UNKNOWN')}",
+                flush=True,
+            )
+        except Exception as exc:
+            intelligence["project_scopes"]["NOPPA"] = {
+                "configured": True,
+                "status": "ACCESS_ERROR",
+                "error_type": type(exc).__name__,
+            }
+            print(
+                f"NOPPA_DRIVE_DISCOVERY_ERROR type={type(exc).__name__}",
+                flush=True,
+            )
+    elif noppa_folder_id:
+        intelligence["project_scopes"]["NOPPA"] = {
+            "configured": False,
+            "status": "SAME_ROOT_AS_AIPP",
+            "message": "Noppa root must be distinct from the AIPP root.",
+        }
+    else:
+        intelligence["project_scopes"]["NOPPA"] = {
+            "configured": False,
+            "status": "NOT_CONFIGURED",
+            "message": "Set NOPPA_GDRIVE_FOLDER_ID to the Noppa Google Drive folder ID.",
+        }
+
     boot_review = build_project_boot_structure_review_proposal(boot_text, boot_info.get("id"))
     if boot_review:
         intelligence["findings"].append({
