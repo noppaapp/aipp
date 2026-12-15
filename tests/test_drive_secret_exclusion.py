@@ -38,6 +38,33 @@ def test_zip_reader_excludes_sensitive_member_names_but_keeps_project_docs():
     assert "Project brief content" in extracted
 
 
+
+def test_project_boot_safe_diagnostics_reports_structure_without_content():
+    result = drive.project_boot_safe_diagnostics(
+        "# PROJECT_BOOT: Noppa\\n"
+        "**Workspace Status:** ACTIVE\\n"
+        "**Active State:** [READY]\\n"
+        "| Task ID | Title | Status | Dependency |\\n"
+        "| TASK-01 | Example | NOW | None |\\n"
+    )
+    assert result == {
+        "line_count": 5,
+        "character_count": 153,
+        "project_heading": True,
+        "workspace_status_field": True,
+        "active_state_field": True,
+        "task_table_rows": 2,
+    }
+
+
+def test_project_boot_safe_diagnostics_does_not_emit_source_content(capsys):
+    source = "# AIPP RUNTIME BOOT\\nPrivate project wording must not appear in logs."
+    drive.log_project_boot_safe_diagnostics(source)
+    output = capsys.readouterr().out
+    assert "DRIVE_PROJECT_BOOT_STRUCTURE" in output
+    assert "Private project wording" not in output
+    assert "AIPP RUNTIME BOOT" not in output
+
 def test_drive_runtime_main_publishes_candidates_from_its_existing_discovery(monkeypatch):
     import aipp_drive_runtime as drive
 
