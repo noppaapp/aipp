@@ -41,6 +41,7 @@ Make repository-level verification and live operational readiness distinguishabl
 - Authenticated /api/diagnostics reports whether AIPP Drive root and Authority Gate public key are configured, without returning values.
 - Public /health does not expose the OAuth client fingerprint.
 - Tests prove the new diagnostic contract and public-health privacy behavior.
+- The real GitHub integration test runs in a separate write-enabled CI job; the default full-suite job remains contents: read.
 - Readiness docs explicitly retain PARTIAL until the canonical Drive bootstrap is valid, the authenticated panel is checked, and a separately authorized real task completes with artifact verification.
 - No live production mutation is performed by this change.
 
