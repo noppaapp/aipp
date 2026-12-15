@@ -217,8 +217,10 @@ async function updateAuth(){
       const active=Object.entries(readiness.providers||{}).filter(([,configured])=>configured).map(([key])=>labels[key]||key);
       const ai=readiness.semantic_analysis_enabled?'AI analizi açık':'AI analizi kapalı';
       const keys=active.length?('Anahtar tanımlı: '+active.join(', ')):'Hiçbir AI sağlayıcı anahtarı tanımlı değil';
-      const noppa=readiness.noppa_drive_configured?'Noppa Drive bağlı':'Noppa Drive klasörü tanımlı değil';
-      el.textContent='Panel bağlantısı doğrulandı · '+ai+' · '+keys+' · '+noppa;
+      const aippDrive=readiness.aipp_drive_configured?'AIPP Drive tanımlı':'AIPP Drive klasörü tanımlı değil';
+      const noppaDrive=readiness.noppa_drive_configured?'Noppa Drive tanımlı':'Noppa Drive klasörü tanımlı değil';
+      const authority=readiness.authority_gate_configured?'Yetki anahtarı tanımlı':'Yetki anahtarı eksik';
+      el.textContent='Panel bağlantısı doğrulandı · '+ai+' · '+keys+' · '+aippDrive+' · '+noppaDrive+' · '+authority;
     }else{
       el.textContent='Panel bağlantısı doğrulandı · AI/Drive durumu şu an okunamıyor';
     }
