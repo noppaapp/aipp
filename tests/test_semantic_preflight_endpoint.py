@@ -165,6 +165,34 @@ def test_preflight_token_cannot_be_reused_across_full_and_pilot_modes(monkeypatc
     assert claimed["mode"] == "PILOT"
 
 
+def test_pilot_command_is_non_persistent_and_requires_pilot_preflight(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(runtime_service, "_claim_semantic_preflight", lambda token, expected_mode="FULL": {"mode": expected_mode})
+    monkeypatch.setattr(runtime_service, "_run_aipp", lambda *args, **kwargs: (
+        captured.update(kwargs) or 0,
+        {"status": "PILOT_PARTIAL", "task_lifecycle": {"NOW": None, "FUTURE": []}},
+        '{"status":"PILOT_PARTIAL"}',
+        "",
+    ))
+    monkeypatch.setattr(runtime_service, "_save_session_state", lambda payload: (_ for _ in ()).throw(AssertionError("pilot must not save local session state")))
+    monkeypatch.setattr(runtime_service, "write_session_state", lambda *args: (_ for _ in ()).throw(AssertionError("pilot must not write Drive session state")))
+    monkeypatch.setattr(runtime_service, "_oauth_client_fingerprint", lambda: "test")
+
+    with runtime_service.app.test_request_context("/api/run", method="POST"):
+        response, status_code = runtime_service._execute_run({
+            "command": "PILOT",
+            "preflight_id": "pilot-token",
+        })
+
+    data = response.get_json()
+    assert status_code == 200
+    assert data["pilot_only"] is True
+    assert data["drive_writes_performed"] is False
+    assert captured["semantic_pilot"] is True
+    assert captured["reset_session_state"] is True
+    assert captured["preflight_record"]["mode"] == "PILOT"
+
+
 def test_drive_context_fails_closed_before_drive_access_without_preflight(monkeypatch):
     import pytest
 
