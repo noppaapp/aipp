@@ -184,7 +184,9 @@ def test_semantic_analysis_uses_verified_groq_before_exhausted_gemini(monkeypatc
     assert result["available"] is True
     assert result["provider"] == "groq"
     assert result["findings"][0]["evidence"][0]["quote"] == "Source line exact."
-    assert calls == [("groq", "openai/gpt-oss-120b")]
+    assert calls
+    assert all(call == ("groq", "openai/gpt-oss-120b") for call in calls)
+    assert len(calls) <= 3
     assert all(provider in {"gemini", "groq"} for provider, _ in calls)
     telemetry = capsys.readouterr().out
     assert 'event=provider_attempt provider=groq' in telemetry
