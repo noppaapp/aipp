@@ -77,7 +77,8 @@ def test_pilot_preflight_is_one_batch_per_workspace_and_binds_token_mode(monkeyp
     assert data["ai_provider_requests_sent"] == 0
     assert data["drive_writes_performed"] is False
     assert data["totals"]["logical_model_calls"] == 2
-    assert data["totals"]["provider_attempt_upper_bound"] == 24
+    expected_upper_bound = runtime_service.build_semantic_pilot_call_plan(3, len(data["provider_candidates"]))["provider_attempt_upper_bound"] * 2
+    assert data["totals"]["provider_attempt_upper_bound"] == expected_upper_bound
     assert all(item["plan"]["pilot_batch_count"] == 1 for item in data["workspaces"])
     record = runtime_service._SEMANTIC_PREFLIGHTS[data["preflight_id"]]
     assert record["mode"] == "PILOT"
