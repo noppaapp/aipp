@@ -485,9 +485,9 @@ async function runPreflight(){
     lines.push('TOPLAM: '+(data.totals?.logical_model_calls??0)+' model çağrısı · En fazla '+(data.totals?.provider_attempt_upper_bound??0)+' sağlayıcı isteği');
     lines.push('Not: Bu bir üst sınır tahminidir; token/kota bakiyesi sağlayıcı hesabından doğrulanmaz.');
     lines.push(data.note||'');
-    result.textContent=lines.join('\\n');
+    result.textContent=lines.join('\n');
   }catch(error){
-    result.textContent='ÖN KONTROL DURDU: '+(error.message||'Bilinmeyen hata')+'\\nAI isteği gönderilmedi.';
+    result.textContent='ÖN KONTROL DURDU: '+(error.message||'Bilinmeyen hata')+'\nAI isteği gönderilmedi.';
   }finally{
     button.disabled=false;startButton.disabled=false;button.textContent='KOTA ÖN KONTROLÜ';
   }
