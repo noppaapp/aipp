@@ -228,8 +228,8 @@ def _safe_provider_error_hint(detail):
         return "empty_error_response"
 
 
-def analyze_with_ai(documents, cache_key=None):
-    """Analyze all chunks while preserving an explicit completeness contract."""
+def analyze_with_ai(documents, cache_key=None, max_batches=None):
+    """Analyze all chunks, or a bounded non-actionable sample when max_batches is set."""
     if os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() not in {"1", "true", "yes", "on"}:
         _telemetry(enabled=False, available=False, status="DISABLED", reason="semantic_analysis_disabled")
         return {"enabled": False, "available": False, "status": "DISABLED", "complete": False,
@@ -239,7 +239,14 @@ def analyze_with_ai(documents, cache_key=None):
         return {"enabled": True, "available": False, "status": "UNAVAILABLE", "complete": False,
                 "reason": "no readable documents"}
 
-    chunks = _document_chunks(documents)
+    all_chunks = _document_chunks(documents)
+    pilot_mode = max_batches is not None
+    if pilot_mode and (
+        isinstance(max_batches, bool) or not isinstance(max_batches, int) or max_batches < 1
+    ):
+        raise ValueError("max_batches must be a positive integer")
+    chunks = all_chunks[:max_batches] if pilot_mode else all_chunks
+    expected_chunk_count = len(all_chunks)
     partials = []
     failed_batches = []
     batch_errors = []
@@ -273,11 +280,13 @@ def analyze_with_ai(documents, cache_key=None):
 
         ordered = sorted(registry, key=lambda model: model.priority, reverse=True)
         cache_scope = str(cache_key or "").strip()
+        if pilot_mode and cache_scope:
+            cache_scope += ":PILOT"
         if cache_scope:
             fingerprint_material = {
                 "version": SEMANTIC_PIPELINE_VERSION,
                 "system": SYSTEM,
-                "chunks": chunks,
+                "chunks": all_chunks,
                 "models": [
                     {
                         "provider": model.provider,
@@ -297,10 +306,10 @@ def analyze_with_ai(documents, cache_key=None):
                     _SEMANTIC_CHECKPOINTS[cache_scope] = checkpoint
                 complete_result = checkpoint.get("complete_result")
                 cached_partials = copy.deepcopy(checkpoint.get("partials", {}))
-            if isinstance(complete_result, dict):
+            if isinstance(complete_result, dict) and not pilot_mode:
                 _telemetry(
                     enabled=True, available=True, status="COMPLETE",
-                    cache="HIT", batches=len(chunks), expected_batches=len(chunks),
+                    cache="HIT", batches=len(chunks), expected_batches=expected_chunk_count,
                     documents=len(documents),
                 )
                 return copy.deepcopy(complete_result)
@@ -370,7 +379,7 @@ def analyze_with_ai(documents, cache_key=None):
             if index in completed_before_call:
                 continue
             prompt = (
-                f"Analyze workspace batch {index}/{len(chunks)} as evidence for one coherent project. "
+                f"Analyze workspace batch {index}/{expected_chunk_count} as evidence for one coherent project. "
                 "Do not treat this batch as the whole workspace. Identify concrete contradictions, "
                 "overlaps, obsolete decisions, unresolved tensions, dependencies, and meaningful gaps. "
                 "Use exact evidence quotes. Do not invent facts. Return only the required JSON.\n\n"
@@ -399,9 +408,47 @@ def analyze_with_ai(documents, cache_key=None):
         processed_batches = {item["batch"] for item in partials}
         failed_set = set(failed_batches)
         unprocessed_batches = [
-            index for index in range(1, len(chunks) + 1)
+            index for index in range(1, expected_chunk_count + 1)
             if index not in processed_batches and index not in failed_set
         ]
+
+        if pilot_mode:
+            merged = merge_partials()
+            if not partials:
+                reason = "semantic pilot unavailable: " + " | ".join(batch_errors)
+                _telemetry(
+                    enabled=True, available=False, status="UNAVAILABLE",
+                    provider="PILOT", batches=0, expected_batches=expected_chunk_count,
+                    failed_batches=failed_batches, unprocessed_batches=unprocessed_batches,
+                    documents=len(documents), reason=reason[:500],
+                )
+                return {
+                    "enabled": True, "available": False, "status": "UNAVAILABLE",
+                    "complete": False, "pilot": True, "reason": reason[:1000],
+                    "batches": 0, "expected_batches": expected_chunk_count,
+                    "failed_batches": failed_batches, "unprocessed_batches": unprocessed_batches,
+                    "documents": len(documents),
+                }
+            _telemetry(
+                enabled=True, available=True, status="PILOT_PARTIAL",
+                provider="PILOT_BATCH_SAMPLE", batches=len(partials),
+                expected_batches=expected_chunk_count, failed_batches=failed_batches,
+                unprocessed_batches=unprocessed_batches, documents=len(documents),
+                findings=len(merged["findings"]), proposals=len(merged["proposals"]),
+                synthesis="NOT_RUN",
+            )
+            return {
+                "enabled": True, "available": True, "status": "PILOT_PARTIAL",
+                "complete": False, "pilot": True,
+                "provider": "PILOT_BATCH_SAMPLE", "model": "validated-batch-results",
+                "batches": len(partials), "expected_batches": expected_chunk_count,
+                "pilot_max_batches": max_batches,
+                "failed_batches": failed_batches, "unprocessed_batches": unprocessed_batches,
+                "documents": len(documents), "findings": merged["findings"],
+                "proposals": merged["proposals"],
+                "synthesis_performed": False,
+                "warnings": batch_errors[:20],
+            }
 
         # A failed batch makes the corpus analysis incomplete. Do not synthesize
         # a misleading "whole workspace" answer from a partial corpus.
