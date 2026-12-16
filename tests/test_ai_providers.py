@@ -101,10 +101,10 @@ def test_fallback_provider_requires_its_own_api_key(monkeypatch, provider, env_n
         providers.configured_adapter(provider)
 
 
-def test_router_order_keeps_gemini_primary_then_groq_openrouter_and_claude():
+def test_router_order_prefers_verified_groq_then_openrouter_gemini_and_claude():
     ordered = [model.provider for model in sorted(DEFAULT_MODELS, key=lambda item: item.priority, reverse=True)]
-    assert ordered == ["gemini", "gemini", "groq", "openrouter", "claude"]
-    assert route({"text", "reasoning"}).provider == "gemini"
+    assert ordered == ["groq", "openrouter", "gemini", "gemini", "claude"]
+    assert route({"text", "reasoning"}).provider == "groq"
 
 
 
@@ -141,7 +141,7 @@ def test_transport_error_becomes_provider_error_for_fallback(monkeypatch):
 
 
 
-def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch, capsys):
+def test_semantic_analysis_uses_verified_groq_before_exhausted_gemini(monkeypatch, capsys):
     import project_intelligence_ai as semantic
 
     monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
@@ -184,18 +184,12 @@ def test_semantic_analysis_falls_back_when_gemini_quota_is_exhausted(monkeypatch
     assert result["available"] is True
     assert result["provider"] == "groq"
     assert result["findings"][0]["evidence"][0]["quote"] == "Source line exact."
-    assert calls == [
-        ("gemini", "flash"),
-        ("gemini", "pro"),
-        ("groq", "openai/gpt-oss-120b"),
-        ("groq", "openai/gpt-oss-120b"),
-    ]
+    assert calls == [("groq", "openai/gpt-oss-120b")]
     assert all(provider in {"gemini", "groq"} for provider, _ in calls)
     telemetry = capsys.readouterr().out
-    assert 'event=provider_attempt provider=gemini' in telemetry
-    assert 'outcome=FAILED' in telemetry
     assert 'event=provider_attempt provider=groq' in telemetry
     assert 'outcome=SUCCESS' in telemetry
+    assert 'provider=gemini' not in telemetry
 
 
 def test_safe_provider_error_hint_extracts_message_without_dumping_payload():
