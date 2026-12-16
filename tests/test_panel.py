@@ -268,6 +268,18 @@ def test_panel_blocks_approval_for_review_only_project_boot_proposals():
     assert "İNCELEME GEREKİYOR" in html
 
 
+def test_panel_exposes_separate_non_actionable_pilot_controls():
+    from pathlib import Path
+
+    html = (Path(panel_server.__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+    assert 'id="pilotPreflightBtn"' in html
+    assert 'onclick="runPreflight(\'PILOT\')"' in html
+    assert 'id="pilotStartBtn"' in html
+    assert 'onclick="run(\'PILOT\')"' in html
+    assert "currentPilotPreflightId" in html
+    assert "drive_writes_performed" in html or "Drive oturum kaydı yazılmayacak" in html
+
+
 def test_panel_readiness_uses_truthful_drive_and_authority_labels():
     from pathlib import Path
 
@@ -279,6 +291,77 @@ def test_panel_readiness_uses_truthful_drive_and_authority_labels():
     assert "Noppa Drive tanımlı" in html
     assert "Yetki anahtarı tanımlı" in html
     assert "Noppa Drive bağlı" not in html
+
+
+def test_panel_routes_pilot_preflight_to_runtime_pilot_mode(monkeypatch):
+    calls = []
+
+    def fake_runtime_request(path, method="GET", payload=None):
+        calls.append((path, method, payload))
+        return {"ok": True, "preflight_purpose": "PILOT", "preflight_id": "pilot-token"}
+
+    class ImmediateThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+        def start(self):
+            self.target(*self.args)
+
+    monkeypatch.setattr(panel_server.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(panel_server, "runtime_request", fake_runtime_request)
+    monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
+    panel_server.JOBS.clear()
+
+    client = panel_server.app.test_client()
+    response = client.post(
+        "/api/preflight",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+        json={"mode": "PILOT"},
+    )
+    job_id = response.get_json()["job_id"]
+    completed = client.get(
+        f"/api/jobs/{job_id}",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+    )
+
+    assert response.status_code == 202
+    assert completed.status_code == 200
+    assert completed.get_json()["data"]["preflight_purpose"] == "PILOT"
+    assert calls == [("/api/preflight?mode=PILOT", "GET", None)]
+
+
+def test_panel_routes_pilot_command_as_background_job(monkeypatch):
+    calls = []
+
+    def fake_runtime_request(path, method="GET", payload=None):
+        calls.append((path, method, payload))
+        if path == "/api/run":
+            return {"ok": True, "job_id": "runtime-pilot-job", "status": "RUNNING"}
+        if path == "/api/jobs/runtime-pilot-job":
+            return {"ok": True, "status": "COMPLETED", "data": {"ok": True, "pilot_only": True}}
+        raise AssertionError(f"Unexpected runtime request: {path}")
+
+    class ImmediateThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+        def start(self):
+            self.target(*self.args)
+
+    monkeypatch.setattr(panel_server.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(panel_server, "runtime_request", fake_runtime_request)
+    monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
+    panel_server.JOBS.clear()
+
+    client = panel_server.app.test_client()
+    response = client.post(
+        "/api/command",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+        json={"command": "PILOT", "preflight_id": "pilot-token"},
+    )
+
+    assert response.status_code == 202
+    assert calls[0][0:2] == ("/api/run", "POST")
+    assert calls[0][2]["command"] == "PILOT"
+    assert calls[0][2]["preflight_id"] == "pilot-token"
 
 
 def test_panel_preflight_requires_auth_and_runs_as_background_job(monkeypatch):

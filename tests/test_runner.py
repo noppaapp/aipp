@@ -83,6 +83,30 @@ def test_runner_creates_passive_next_proposal_from_explicit_proof_signal(tmp_pat
     assert state["authority_gate"]["last_action"] == "AUTONOMOUS_PROPOSAL_CREATED"
 
 
+def test_semantic_pilot_never_creates_or_preserves_actionable_tasks(tmp_path, monkeypatch):
+    import aipp_runner
+
+    write_boot(tmp_path)
+    monkeypatch.setattr(aipp_runner, "load_discovered_tasks", lambda: [{"name": "tasks.md", "task_ids": ["TASK-01"]}])
+    monkeypatch.setattr(aipp_runner, "load_project_intelligence", lambda: {
+        "version": "2",
+        "findings": [{"type": "verified_observation"}],
+        "proposals": [{"action": "ADD", "target": "pilot proposal"}],
+        "semantic_pilot": True,
+        "semantic": {"status": "PILOT_PARTIAL", "complete": False},
+    })
+
+    state = aipp_runner.initialize_state(aipp_runner.default_state(), str(tmp_path))
+
+    assert state["status"] == "PILOT_PARTIAL"
+    assert state["task_lifecycle"]["NOW"] is None
+    assert state["task_lifecycle"]["FUTURE"] == []
+    assert state["task_lifecycle"]["DEFERRED"] == []
+    assert state["intelligence_queue"] == []
+    assert state["pilot"]["actionable_proposals_created"] == 0
+    assert state["pilot"]["drive_writes_performed"] is False
+
+
 def test_project_intelligence_persists_drive_scan_for_panel_state():
     from aipp_runner import default_state, reconcile_project_intelligence
 

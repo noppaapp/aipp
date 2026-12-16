@@ -308,6 +308,55 @@ def test_semantic_analysis_resumes_completed_batches_and_caches_complete_result(
     assert adapter.calls == ["batch-1", "batch-2", "batch-2", "synthesis"]
 
 
+def test_semantic_pilot_processes_only_one_batch_and_never_synthesizes(monkeypatch):
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    class Model:
+        provider = "gemini"
+        model = "flash"
+        priority = 100
+
+    class Adapter:
+        calls = 0
+
+        def execute(self, model_spec, task):
+            self.calls += 1
+            return {
+                "findings": [{
+                    "type": "verified_observation",
+                    "claim": "Pilot source verified.",
+                    "evidence": [{
+                        "file_name": "ideas.md",
+                        "quote": "Next step: verify this source.",
+                    }],
+                }],
+                "proposals": [],
+            }
+
+    adapter = Adapter()
+    monkeypatch.setattr(module, "_document_chunks", lambda _documents: ["batch one", "batch two", "batch three"])
+    monkeypatch.setattr(module, "DEFAULT_MODELS", (Model(),))
+    monkeypatch.setattr(module, "configured_adapter", lambda _provider: adapter)
+
+    result = module.analyze_with_ai(
+        [{"name": "ideas.md", "text": "Next step: verify this source."}],
+        cache_key="controlled-pilot-test",
+        max_batches=1,
+    )
+
+    assert result["status"] == "PILOT_PARTIAL"
+    assert result["pilot"] is True
+    assert result["complete"] is False
+    assert result["batches"] == 1
+    assert result["expected_batches"] == 3
+    assert result["synthesis_performed"] is False
+    assert adapter.calls == 1
+
+
 def test_document_chunks_respect_default_request_bound_without_losing_source_text():
     source = "A" * 25000
     documents = [{"name": "large.md", "text": source}]

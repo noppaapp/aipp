@@ -34,7 +34,7 @@ from project_intelligence import (
     build_project_boot_structure_review_proposal,
 )
 from project_intelligence_ai import analyze_with_ai, _document_chunks
-from ai.preflight import build_semantic_call_plan
+from ai.preflight import build_semantic_call_plan, build_semantic_pilot_call_plan
 from aipp_authority import proposal_id, signing_message, verify_signature
 
 app = Flask(__name__)
@@ -94,7 +94,7 @@ def _documents_fingerprint(documents):
     ).hexdigest()
 
 
-def _claim_semantic_preflight(preflight_id):
+def _claim_semantic_preflight(preflight_id, expected_mode="FULL"):
     if not isinstance(preflight_id, str) or not preflight_id.strip():
         raise SemanticPreflightRequired(
             "HALT: Önce KOTA ÖN KONTROLÜ tamamlanmalı. AI analizi başlatılmadı."
@@ -105,6 +105,10 @@ def _claim_semantic_preflight(preflight_id):
         if not isinstance(record, dict):
             raise SemanticPreflightRequired(
                 "HALT: Ön kontrol kaydı bulunamadı veya Runtime yeniden başladı. Ön kontrolü tekrar çalıştır."
+            )
+        if str(record.get("mode") or "FULL").upper() != str(expected_mode or "FULL").upper():
+            raise SemanticPreflightRequired(
+                "HALT: Ön kontrol modu başlatılacak işlemle eşleşmiyor. Doğru modda ön kontrolü yenile."
             )
         if now - float(record.get("created_at", 0)) > _SEMANTIC_PREFLIGHT_TTL_SECONDS:
             _SEMANTIC_PREFLIGHTS.pop(preflight_id, None)
@@ -227,7 +231,7 @@ def _semantic_result_is_complete(result):
     )
 
 
-def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
+def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None, semantic_pilot=False):
     if include_ai and preflight_record is None:
         raise SemanticPreflightRequired(
             "HALT: Geçerli kota ön kontrolü olmadan AI analizi başlatılamaz."
@@ -364,7 +368,7 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
                 "proposals": len(noppa_intelligence.get("proposals", [])),
             }
             if include_ai:
-                noppa_semantic = analyze_with_ai(noppa_documents, cache_key=f"NOPPA:{noppa_folder_id}")
+                noppa_semantic = analyze_with_ai(noppa_documents, cache_key=f"NOPPA:{noppa_folder_id}", max_batches=1 if semantic_pilot else None)
                 intelligence.setdefault("project_semantic", {})["NOPPA"] = noppa_semantic
                 if _semantic_result_is_complete(noppa_semantic):
                     for finding in noppa_semantic.get("findings", []):
@@ -411,7 +415,7 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
         }
 
     if include_ai:
-        semantic = analyze_with_ai(documents, cache_key=f"AIPP:{folder_id}")
+        semantic = analyze_with_ai(documents, cache_key=f"AIPP:{folder_id}", max_batches=1 if semantic_pilot else None)
         intelligence["semantic"] = semantic
         if _semantic_result_is_complete(semantic):
             intelligence["proposals"].extend(semantic.get("proposals", []))
@@ -443,7 +447,7 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
     return boot_text, authority_text, candidates, intelligence
 
 
-def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persisted_state=False, authority_text_override=None, reset_session_state=False, recovery_mode=False, preflight_record=None):
+def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persisted_state=False, authority_text_override=None, reset_session_state=False, recovery_mode=False, preflight_record=None, semantic_pilot=False):
     session_state = None if reset_session_state else _load_session_state()
     if isinstance(session_state, dict) and isinstance(session_state.get("result"), dict):
         session_state = session_state["result"]
@@ -454,8 +458,14 @@ def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persist
     else:
         boot_text, authority_text, candidates, intelligence = _drive_context(
             include_ai=include_ai, recovery_mode=recovery_mode,
-            preflight_record=preflight_record,
+            preflight_record=preflight_record, semantic_pilot=semantic_pilot,
         )
+    if semantic_pilot:
+        # A pilot is diagnostic only: no discovered tasks or proposals may enter
+        # the operator's actionable queue.
+        candidates = []
+        intelligence["proposals"] = []
+        intelligence["semantic_pilot"] = True
 
     env = os.environ.copy()
     # Session snapshots can become large after a full Drive scan. Never pass
@@ -594,6 +604,9 @@ def semantic_preflight():
     if auth_error:
         return auth_error
 
+    preflight_mode = str(request.args.get("mode") or "FULL").strip().upper()
+    if preflight_mode not in {"FULL", "PILOT"}:
+        return jsonify({"ok": False, "error": "Unsupported preflight mode"}), 400
     semantic_enabled = os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
@@ -629,7 +642,11 @@ def semantic_preflight():
             )
             workspace_fingerprints[label] = _documents_fingerprint(documents)
             chunk_count = len(_document_chunks(documents))
-            plan = build_semantic_call_plan(chunk_count, len(models))
+            plan = (
+                build_semantic_pilot_call_plan(chunk_count, len(models), max_batches=1)
+                if preflight_mode == "PILOT"
+                else build_semantic_call_plan(chunk_count, len(models))
+            )
             workspaces.append({
                 "workspace": label,
                 "status": "READY" if documents else "NO_READABLE_DOCUMENTS",
@@ -652,6 +669,7 @@ def semantic_preflight():
                 _SEMANTIC_PREFLIGHTS.pop(key, None)
             _SEMANTIC_PREFLIGHTS[preflight_id] = {
                 "created_at": time.time(),
+                "mode": preflight_mode,
                 "model_signature": _semantic_model_signature(models),
                 "workspace_fingerprints": workspace_fingerprints,
             }
@@ -661,7 +679,12 @@ def semantic_preflight():
                 "SEMANTIC_DISABLED" if not semantic_enabled else
                 "NO_PROVIDER_CONFIGURED" if not models else "PREFLIGHT_READY"
             ),
-            "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
+            "mode": (
+                "READ_ONLY_CONTROLLED_PILOT_PREFLIGHT"
+                if preflight_mode == "PILOT" else "READ_ONLY_DRIVE_CONTENT_PREFLIGHT"
+            ),
+            "preflight_purpose": preflight_mode,
+            "pilot_max_batches": 1 if preflight_mode == "PILOT" else None,
             "semantic_analysis_enabled": semantic_enabled,
             "provider_candidates": model_candidates,
             "preflight_id": preflight_id,
@@ -676,6 +699,12 @@ def semantic_preflight():
             "drive_writes_performed": False,
             "document_content_persisted": False,
             "note": (
+                (
+                    "Pilot preflight only estimates one sample batch per workspace. "
+                    "The pilot does not run cross-batch synthesis, create actionable proposals, "
+                    "or write a session state to Drive. "
+                ) if preflight_mode == "PILOT" else ""
+            ) + (
                 "Drive documents were read to calculate exact chunk counts. "
                 "No AI provider was called; source text remains in process RAM only."
             ),
@@ -919,7 +948,7 @@ def _execute_run(body):
 
         body.pop("_runtime_token", None)
         authority_override = None
-        persisted = _load_session_state()
+        persisted = None if command == "PILOT" else _load_session_state()
         if isinstance(persisted, dict) and isinstance(persisted.get("result"), dict):
             persisted = persisted["result"]
         if command == "BAŞLA" and isinstance(persisted, dict) and persisted.get("task_lifecycle"):
@@ -1199,7 +1228,7 @@ def _execute_run(body):
             )
         else:
             reuse = command in {"REQUEST_APPROVAL", "APPROVE", "EXECUTE", "VERIFY", "CONTINUE", "COMPLETE"}
-            include_ai = command == "BAŞLA"
+            include_ai = command in {"BAŞLA", "PILOT"}
             if command == "COMPLETE":
                 pubkey = os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip()
                 if not pubkey:
@@ -1250,16 +1279,21 @@ def _execute_run(body):
                     token, folder_id, current_task, timestamp, approver, signature
                 )
             preflight_record = (
-                _claim_semantic_preflight(body.get("preflight_id"))
+                _claim_semantic_preflight(
+                    body.get("preflight_id"), expected_mode="PILOT" if command == "PILOT" else "FULL"
+                )
                 if include_ai else None
             )
             code, payload, stdout, stderr = _run_aipp(
                 command, task, max_attempts, include_ai=include_ai,
                 reuse_persisted_state=reuse, authority_text_override=authority_override,
-                preflight_record=preflight_record,
+                reset_session_state=(command == "PILOT"),
+                preflight_record=preflight_record, semantic_pilot=(command == "PILOT"),
             )
         response_result = {
             "ok": code == 0,
+            "pilot_only": command == "PILOT",
+            "drive_writes_performed": False if command == "PILOT" else None,
             "command": command,
             "task": task,
             "result": payload,
@@ -1267,7 +1301,7 @@ def _execute_run(body):
             "stderr": stderr,
             "oauth_client_fingerprint": _oauth_client_fingerprint(),
         }
-        if code == 0 and payload:
+        if code == 0 and payload and command != "PILOT":
             _save_session_state({"result": payload, "saved_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()})
             token = get_access_token()
             folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
@@ -1345,7 +1379,7 @@ def run():
     if body.pop("_aipp_background_execution", False):
         return _execute_run(body)
     command = str(body.get("command") or "BAŞLA").upper()
-    if command != "BAŞLA":
+    if command not in {"BAŞLA", "PILOT"}:
         return _execute_run(body)
 
     with RUNTIME_JOBS_LOCK:

@@ -114,9 +114,10 @@ def index_html():
 def health():
     return jsonify({'ok': True, 'panel': 'AIPP Control Panel', 'source': 'AIPP Standalone Cloud Runtime'})
 
-def _run_preflight_job(job_id):
+def _run_preflight_job(job_id, mode='FULL'):
     try:
-        result = runtime_request('/api/preflight')
+        path = '/api/preflight?mode=PILOT' if str(mode).upper() == 'PILOT' else '/api/preflight'
+        result = runtime_request(path)
         with JOBS_LOCK:
             JOBS[job_id].update({'status': 'COMPLETED', 'result': result})
     except RuntimeRequestError as exc:
@@ -139,11 +140,15 @@ def semantic_preflight():
     auth_error = require_panel_token()
     if auth_error:
         return auth_error
+    body = request.get_json(silent=True) or {}
+    mode = str(body.get('mode') or 'FULL').strip().upper()
+    if mode not in {'FULL', 'PILOT'}:
+        return jsonify({'ok': False, 'error': 'Desteklenmeyen ön kontrol modu.'}), 400
     job_id = uuid.uuid4().hex
     with JOBS_LOCK:
         JOBS[job_id] = {'status': 'RUNNING'}
     threading.Thread(
-        target=_run_preflight_job, args=(job_id,), daemon=True
+        target=_run_preflight_job, args=(job_id, mode), daemon=True
     ).start()
     return jsonify({'ok': True, 'job_id': job_id, 'status': 'RUNNING'}), 202
 
@@ -233,7 +238,7 @@ def command():
             value = body.get(field)
             if isinstance(value, str) and value.strip():
                 payload[field] = value.strip()
-        if command_name == 'BAŞLA':
+        if command_name in {'BAŞLA', 'PILOT'}:
             job_id = uuid.uuid4().hex
             with JOBS_LOCK:
                 JOBS[job_id] = {'status': 'RUNNING'}
