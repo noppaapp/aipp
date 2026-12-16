@@ -116,3 +116,29 @@ def test_drive_context_fails_closed_before_drive_access_without_preflight(monkey
 
     with pytest.raises(runtime_service.SemanticPreflightRequired):
         runtime_service._drive_context(include_ai=True)
+
+
+def test_preflight_token_expires_and_model_registry_change_invalidates_it(monkeypatch):
+    import time
+    import pytest
+
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        "expired": {
+            "created_at": time.time() - runtime_service._SEMANTIC_PREFLIGHT_TTL_SECONDS - 1,
+            "model_signature": runtime_service._semantic_model_signature(),
+            "workspace_fingerprints": {},
+        }
+    })
+    with pytest.raises(runtime_service.SemanticPreflightRequired, match="süresi doldu"):
+        runtime_service._claim_semantic_preflight("expired")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-after-preflight")
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        "changed-models": {
+            "created_at": time.time(),
+            "model_signature": runtime_service._semantic_model_signature(models=()),
+            "workspace_fingerprints": {},
+        }
+    })
+    with pytest.raises(runtime_service.SemanticPreflightRequired, match="yapılandırması"):
+        runtime_service._claim_semantic_preflight("changed-models")
