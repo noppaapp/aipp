@@ -320,7 +320,7 @@ def analyze_with_ai(documents, cache_key=None, max_batches=None):
                 _telemetry(
                     event="checkpoint_resume",
                     completed_batches=sorted(item.get("batch") for item in partials),
-                    expected_batches=len(chunks),
+                    expected_batches=expected_chunk_count,
                 )
 
         def persist_partial(partial):
