@@ -1,6 +1,6 @@
 import pytest
 
-from ai.preflight import build_semantic_call_plan
+from ai.preflight import build_semantic_call_plan, build_semantic_pilot_call_plan
 
 
 @pytest.mark.parametrize(
