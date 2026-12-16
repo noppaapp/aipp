@@ -1,0 +1,56 @@
+import runtime_service
+
+
+def test_preflight_reads_drive_but_never_calls_ai_or_writes(monkeypatch):
+    documents_by_folder = {
+        "aipp-folder": [{"name": "large.txt", "text": "A" * 15000}],
+        "noppa-folder": [{"name": "small.txt", "text": "B" * 200}],
+    }
+    monkeypatch.setattr(runtime_service, "_require_runtime_token", lambda body=None: None)
+    monkeypatch.setattr(runtime_service, "get_access_token", lambda: "test-drive-token")
+    monkeypatch.setattr(runtime_service, "list_workspace_tree", lambda token, folder: [])
+    monkeypatch.setattr(
+        runtime_service,
+        "discover_task_candidates",
+        lambda token, folder, include_content, files, cache: (
+            [], documents_by_folder[folder],
+            {"files_scanned": len(documents_by_folder[folder]),
+             "documents_read": len(documents_by_folder[folder]),
+             "documents_unreadable": 0},
+        ),
+    )
+    monkeypatch.setattr(runtime_service, "analyze_with_ai", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI must not run")))
+    monkeypatch.setenv("GDRIVE_FOLDER_ID", "aipp-folder")
+    monkeypatch.setenv("NOPPA_GDRIVE_FOLDER_ID", "noppa-folder")
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured")
+    monkeypatch.setenv("GROQ_API_KEY", "configured")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    response = runtime_service.app.test_client().get("/api/preflight")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["ok"] is True
+    assert data["mode"] == "READ_ONLY_DRIVE_CONTENT_PREFLIGHT"
+    assert data["ai_provider_requests_sent"] == 0
+    assert data["drive_writes_performed"] is False
+    assert data["document_content_persisted"] is False
+    assert len(data["provider_candidates"]) == 3
+    assert [item["chunk_count"] for item in data["workspaces"]] == [2, 1]
+    assert data["totals"]["logical_model_calls"] == 5
+    assert "A" * 50 not in response.get_data(as_text=True)
+
+
+def test_preflight_requires_runtime_authentication(monkeypatch):
+    monkeypatch.setattr(
+        runtime_service,
+        "_require_runtime_token",
+        lambda body=None: (runtime_service.jsonify({"ok": False, "error": "unauthorized"}), 401),
+    )
+
+    response = runtime_service.app.test_client().get("/api/preflight")
+
+    assert response.status_code == 401
+    assert response.get_json()["ok"] is False

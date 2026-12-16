@@ -114,6 +114,40 @@ def index_html():
 def health():
     return jsonify({'ok': True, 'panel': 'AIPP Control Panel', 'source': 'AIPP Standalone Cloud Runtime'})
 
+def _run_preflight_job(job_id):
+    try:
+        result = runtime_request('/api/preflight')
+        with JOBS_LOCK:
+            JOBS[job_id].update({'status': 'COMPLETED', 'result': result})
+    except RuntimeRequestError as exc:
+        with JOBS_LOCK:
+            JOBS[job_id].update({
+                'status': 'FAILED', 'error': exc.data,
+                'http_status': exc.status_code,
+            })
+    except Exception as exc:
+        with JOBS_LOCK:
+            JOBS[job_id].update({
+                'status': 'FAILED',
+                'error': {'ok': False, 'status': 'PROXY_ERROR', 'error': str(exc)},
+                'http_status': 502,
+            })
+
+
+@app.post('/api/preflight')
+def semantic_preflight():
+    auth_error = require_panel_token()
+    if auth_error:
+        return auth_error
+    job_id = uuid.uuid4().hex
+    with JOBS_LOCK:
+        JOBS[job_id] = {'status': 'RUNNING'}
+    threading.Thread(
+        target=_run_preflight_job, args=(job_id,), daemon=True
+    ).start()
+    return jsonify({'ok': True, 'job_id': job_id, 'status': 'RUNNING'}), 202
+
+
 @app.get('/api/status')
 def status():
     auth_error = require_panel_token()
