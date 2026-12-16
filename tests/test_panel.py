@@ -281,7 +281,7 @@ def test_panel_readiness_uses_truthful_drive_and_authority_labels():
     assert "Noppa Drive bağlı" not in html
 
 
-def test_panel_preflight_requires_auth_and_forwards_read_only_runtime_call(monkeypatch):
+def test_panel_preflight_requires_auth_and_runs_as_background_job(monkeypatch):
     calls = []
 
     def fake_runtime_request(path, method="GET", payload=None):
@@ -292,17 +292,31 @@ def test_panel_preflight_requires_auth_and_forwards_read_only_runtime_call(monke
             "ai_provider_requests_sent": 0,
         }
 
+    class ImmediateThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+        def start(self):
+            self.target(*self.args)
+
+    monkeypatch.setattr(panel_server.threading, "Thread", ImmediateThread)
     monkeypatch.setattr(panel_server, "runtime_request", fake_runtime_request)
     monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
+    panel_server.JOBS.clear()
     client = panel_server.app.test_client()
 
-    unauthorized = client.get("/api/preflight")
-    authorized = client.get(
+    unauthorized = client.post("/api/preflight")
+    authorized = client.post(
         "/api/preflight",
         headers={"X-AIPP-Panel-Token": "test-panel-token"},
     )
 
     assert unauthorized.status_code == 401
-    assert authorized.status_code == 200
-    assert authorized.get_json()["ai_provider_requests_sent"] == 0
+    assert authorized.status_code == 202
+    job_id = authorized.get_json()["job_id"]
+    completed = client.get(
+        f"/api/jobs/{job_id}",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+    )
+    assert completed.status_code == 200
+    assert completed.get_json()["data"]["ai_provider_requests_sent"] == 0
     assert calls == [("/api/preflight", "GET", None)]
