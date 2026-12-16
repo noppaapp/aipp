@@ -114,6 +114,19 @@ def index_html():
 def health():
     return jsonify({'ok': True, 'panel': 'AIPP Control Panel', 'source': 'AIPP Standalone Cloud Runtime'})
 
+@app.get('/api/preflight')
+def semantic_preflight():
+    auth_error = require_panel_token()
+    if auth_error:
+        return auth_error
+    try:
+        return jsonify(runtime_request('/api/preflight'))
+    except RuntimeRequestError as exc:
+        return jsonify(exc.data), exc.status_code
+    except Exception as exc:
+        return jsonify({'ok': False, 'status': 'PROXY_ERROR', 'error': str(exc)}), 502
+
+
 @app.get('/api/status')
 def status():
     auth_error = require_panel_token()
