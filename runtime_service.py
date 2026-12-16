@@ -604,6 +604,9 @@ def semantic_preflight():
     if auth_error:
         return auth_error
 
+    preflight_mode = str(request.args.get("mode") or "FULL").strip().upper()
+    if preflight_mode not in {"FULL", "PILOT"}:
+        return jsonify({"ok": False, "error": "Unsupported preflight mode"}), 400
     semantic_enabled = os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
@@ -639,7 +642,11 @@ def semantic_preflight():
             )
             workspace_fingerprints[label] = _documents_fingerprint(documents)
             chunk_count = len(_document_chunks(documents))
-            plan = build_semantic_call_plan(chunk_count, len(models))
+            plan = (
+                build_semantic_pilot_call_plan(chunk_count, len(models), max_batches=1)
+                if preflight_mode == "PILOT"
+                else build_semantic_call_plan(chunk_count, len(models))
+            )
             workspaces.append({
                 "workspace": label,
                 "status": "READY" if documents else "NO_READABLE_DOCUMENTS",
@@ -662,6 +669,7 @@ def semantic_preflight():
                 _SEMANTIC_PREFLIGHTS.pop(key, None)
             _SEMANTIC_PREFLIGHTS[preflight_id] = {
                 "created_at": time.time(),
+                "mode": preflight_mode,
                 "model_signature": _semantic_model_signature(models),
                 "workspace_fingerprints": workspace_fingerprints,
             }
@@ -671,7 +679,12 @@ def semantic_preflight():
                 "SEMANTIC_DISABLED" if not semantic_enabled else
                 "NO_PROVIDER_CONFIGURED" if not models else "PREFLIGHT_READY"
             ),
-            "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
+            "mode": (
+                "READ_ONLY_CONTROLLED_PILOT_PREFLIGHT"
+                if preflight_mode == "PILOT" else "READ_ONLY_DRIVE_CONTENT_PREFLIGHT"
+            ),
+            "preflight_purpose": preflight_mode,
+            "pilot_max_batches": 1 if preflight_mode == "PILOT" else None,
             "semantic_analysis_enabled": semantic_enabled,
             "provider_candidates": model_candidates,
             "preflight_id": preflight_id,
@@ -686,6 +699,12 @@ def semantic_preflight():
             "drive_writes_performed": False,
             "document_content_persisted": False,
             "note": (
+                (
+                    "Pilot preflight only estimates one sample batch per workspace. "
+                    "The pilot does not run cross-batch synthesis, create actionable proposals, "
+                    "or write a session state to Drive. "
+                ) if preflight_mode == "PILOT" else ""
+            ) + (
                 "Drive documents were read to calculate exact chunk counts. "
                 "No AI provider was called; source text remains in process RAM only."
             ),
