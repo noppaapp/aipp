@@ -103,3 +103,16 @@ def test_semantic_preflight_token_is_single_use_and_fingerprint_bound(monkeypatc
         runtime_service._validate_preflight_documents(
             claimed, "AIPP", [{"name": "spec.md", "text": "changed after preflight"}]
         )
+
+
+def test_drive_context_fails_closed_before_drive_access_without_preflight(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(
+        runtime_service,
+        "get_access_token",
+        lambda: (_ for _ in ()).throw(AssertionError("Drive must not be read")),
+    )
+
+    with pytest.raises(runtime_service.SemanticPreflightRequired):
+        runtime_service._drive_context(include_ai=True)
