@@ -47,6 +47,23 @@ def test_provider_attempt_upper_bound_accounts_for_model_quarantine():
     assert plan["max_http_attempts_per_model"] == 3
 
 
+def test_semantic_pilot_plan_limits_each_workspace_to_one_batch_without_synthesis():
+    plan = build_semantic_pilot_call_plan(12, configured_model_count=4, max_batches=1)
+
+    assert plan["plan_type"] == "LOCAL_PILOT_ESTIMATE_ONLY"
+    assert plan["pilot_batch_count"] == 1
+    assert plan["logical_model_calls"] == 1
+    assert plan["reduction_calls"] == 0
+    assert plan["final_synthesis_calls"] == 0
+    assert plan["provider_attempt_upper_bound"] == 12
+    assert plan["provider_requests_sent"] == 0
+
+
+def test_semantic_pilot_plan_rejects_zero_batch_limit():
+    with pytest.raises(ValueError):
+        build_semantic_pilot_call_plan(3, configured_model_count=2, max_batches=0)
+
+
 def test_no_configured_models_means_no_provider_attempts():
     plan = build_semantic_call_plan(12, configured_model_count=0)
 
