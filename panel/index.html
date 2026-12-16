@@ -504,6 +504,33 @@ async function runPreflight(mode='FULL'){
     else if(!currentPreflightId)startButton.disabled=true;
   }
 }
+function renderPilotOutcome(data){
+  const s=normalizeState(data),intel=s.project_intelligence||{};
+  const projects=[
+    {label:'AIPP',result:intel.semantic||{}},
+    {label:'NOPPA',result:intel.project_semantic?.NOPPA||{}}
+  ];
+  const states=projects.map(({label,result})=>{
+    const status=String(result.status||'').toUpperCase();
+    const complete=status==='COMPLETE'||result.complete===true;
+    const partial=status==='PILOT_PARTIAL'||status==='PARTIAL'||(result.available===true&&result.complete===false);
+    const unavailable=status==='UNAVAILABLE'||status==='DISABLED'||(result.enabled===true&&result.available===false);
+    let detail='durum doğrulanamadı';
+    if(complete) detail='tamamlandı';
+    else if(partial) detail='kısmi: '+(result.batches??'?')+'/'+(result.expected_batches??'?')+' grup';
+    else if(unavailable) detail='başarısız: anlamsal analiz yapılamadı';
+    return {label,complete,partial,unavailable,detail};
+  });
+  const completeCount=states.filter(x=>x.complete).length;
+  const partialCount=states.filter(x=>x.partial).length;
+  const unavailableCount=states.filter(x=>x.unavailable).length;
+  let headline='PİLOT SONUCU DOĞRULANAMADI';
+  if(completeCount===2) headline='PİLOT BAŞARILI';
+  else if(partialCount>0) headline='PİLOT KISMEN BAŞARILI';
+  else if(unavailableCount===2) headline='PİLOT BAŞARISIZ';
+  document.getElementById('status').textContent=headline;
+  document.getElementById('summary').textContent=states.map(x=>x.label+': '+x.detail).join(' · ')+'. Pilot yalnızca tanılama içindir; işlem önerisi kuyruğu oluşturulmaz ve Drive oturum kaydı yazılmaz.';
+}
 async function run(command,forceRefresh=true){
   const pilot=command==='PILOT';
   const b=document.getElementById(pilot?'pilotStartBtn':'startBtn');
@@ -538,10 +565,7 @@ async function run(command,forceRefresh=true){
       if(!finished)throw new Error('İnceleme 16 dakika içinde sonuçlanmadı. Çalışma durumu doğrulanamadı; otomatik olarak yeniden başlatılmadı.');
     }
     if(!pilot)saveRunState(data);render(data);
-    if(pilot){
-      document.getElementById('status').textContent='PİLOT TAMAMLANDI';
-      document.getElementById('summary').textContent='Pilot sonucu yalnızca tanılama içindir. Hiçbir işlem önerisi oluşturulmadı, onay kuyruğu açılmadı ve Drive oturum kaydı yazılmadı.';
-    }
+    if(pilot)renderPilotOutcome(data);
   }catch(e){
     hideFlow();setVisible('errorCard',true);
     document.getElementById('status').textContent=pilot?'PİLOT DURDU':'İNCELEME DURDU';
