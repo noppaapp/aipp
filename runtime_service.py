@@ -1287,6 +1287,7 @@ def _execute_run(body):
             code, payload, stdout, stderr = _run_aipp(
                 command, task, max_attempts, include_ai=include_ai,
                 reuse_persisted_state=reuse, authority_text_override=authority_override,
+                reset_session_state=(command == "PILOT"),
                 preflight_record=preflight_record, semantic_pilot=(command == "PILOT"),
             )
         response_result = {
