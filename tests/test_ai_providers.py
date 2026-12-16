@@ -10,7 +10,7 @@ def test_groq_adapter_uses_server_side_key_and_openai_compatible_api(monkeypatch
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     captured = {}
 
-    def fake_post(url, headers, payload):
+    def fake_post(url, headers, payload, **kwargs):
         captured.update(url=url, headers=headers, payload=payload)
         return {"choices": [{"message": {"content": '{"findings":[],"proposals":[]}'}}]}
 
