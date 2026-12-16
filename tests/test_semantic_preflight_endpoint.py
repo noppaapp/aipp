@@ -143,6 +143,28 @@ def test_semantic_preflight_token_is_single_use_and_fingerprint_bound(monkeypatc
         )
 
 
+def test_preflight_token_cannot_be_reused_across_full_and_pilot_modes(monkeypatch):
+    import time
+    import pytest
+
+    token = "mode-bound-token"
+    monkeypatch.setenv("GEMINI_API_KEY", "configured")
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        token: {
+            "created_at": time.time(),
+            "mode": "PILOT",
+            "model_signature": runtime_service._semantic_model_signature(),
+            "workspace_fingerprints": {},
+        }
+    })
+
+    with pytest.raises(runtime_service.SemanticPreflightRequired, match="modu"):
+        runtime_service._claim_semantic_preflight(token, expected_mode="FULL")
+
+    claimed = runtime_service._claim_semantic_preflight(token, expected_mode="PILOT")
+    assert claimed["mode"] == "PILOT"
+
+
 def test_drive_context_fails_closed_before_drive_access_without_preflight(monkeypatch):
     import pytest
 
