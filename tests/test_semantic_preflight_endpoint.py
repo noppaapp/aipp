@@ -231,3 +231,17 @@ def test_preflight_token_expires_and_model_registry_change_invalidates_it(monkey
     })
     with pytest.raises(runtime_service.SemanticPreflightRequired, match="yapılandırması"):
         runtime_service._claim_semantic_preflight("changed-models")
+
+def test_runtime_restart_invalidates_in_memory_preflight_and_requires_refresh(monkeypatch):
+    import pytest
+
+    # A fresh Runtime process starts with an empty in-memory token registry.
+    # Simulate that boundary without writing any token or document data.
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {})
+
+    with pytest.raises(
+        runtime_service.SemanticPreflightRequired,
+        match="Runtime yeniden başladı",
+    ):
+        runtime_service._claim_semantic_preflight("pre-restart-token", expected_mode="PILOT")
+\n
