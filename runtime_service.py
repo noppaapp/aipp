@@ -218,6 +218,10 @@ def _oauth_client_fingerprint():
 
 
 def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
+    if include_ai and preflight_record is None:
+        raise SemanticPreflightRequired(
+            "HALT: Geçerli kota ön kontrolü olmadan AI analizi başlatılamaz."
+        )
     token = get_access_token()
     folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
     if not folder_id:
