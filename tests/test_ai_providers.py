@@ -10,7 +10,7 @@ def test_groq_adapter_uses_server_side_key_and_openai_compatible_api(monkeypatch
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     captured = {}
 
-    def fake_post(url, headers, payload):
+    def fake_post(url, headers, payload, **kwargs):
         captured.update(url=url, headers=headers, payload=payload)
         return {"choices": [{"message": {"content": '{"findings":[],"proposals":[]}'}}]}
 
@@ -45,8 +45,8 @@ def test_groq_gpt_oss_uses_final_answer_mode_for_plain_text(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     captured = {}
 
-    def fake_post(url, headers, payload):
-        captured.update(url=url, headers=headers, payload=payload)
+    def fake_post(url, headers, payload, **kwargs):
+        captured.update(url=url, headers=headers, payload=payload, **kwargs)
         return {"choices": [{"message": {"content": "AIPP_OK"}}]}
 
     monkeypatch.setattr(providers, "_post_json", fake_post)
@@ -65,8 +65,8 @@ def test_openrouter_adapter_uses_configured_key_and_endpoint(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
     captured = {}
 
-    def fake_post(url, headers, payload):
-        captured.update(url=url, headers=headers, payload=payload)
+    def fake_post(url, headers, payload, **kwargs):
+        captured.update(url=url, headers=headers, payload=payload, **kwargs)
         return {"choices": [{"message": {"content": "ready"}}]}
 
     monkeypatch.setattr(providers, "_post_json", fake_post)

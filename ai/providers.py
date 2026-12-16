@@ -6,6 +6,8 @@ the runtime explicitly enables semantic analysis and a matching key exists.
 import json
 import os
 import time
+import threading
+from collections import deque
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -14,7 +16,60 @@ class ProviderError(RuntimeError):
     pass
 
 
-def _post_json(url, headers, payload, timeout=None):
+
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_HISTORY = {}
+
+def _provider_limits(provider):
+    key = str(provider or '').upper()
+    defaults = {'RPM': 30, 'TPM': 8000} if key == 'GROQ' else {}
+    limits = {}
+    for suffix in ('RPM', 'TPM'):
+        raw = os.environ.get('AIPP_{}_{}_LIMIT'.format(key, suffix), '')
+        if not raw and suffix in defaults:
+            raw = str(defaults[suffix])
+        if raw:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise ProviderError('Invalid provider limit configuration') from exc
+            if value < 1:
+                raise ProviderError('Provider limits must be positive')
+            limits[suffix] = value
+    return limits
+
+def _estimated_request_tokens(payload):
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+    output_limit = payload.get('max_completion_tokens', payload.get('max_tokens', 0))
+    try:
+        output_limit = max(0, int(output_limit))
+    except (TypeError, ValueError):
+        output_limit = 0
+    return (len(encoded) + 1) // 2 + output_limit
+
+def _wait_for_provider_capacity(provider, payload):
+    limits = _provider_limits(provider)
+    if not limits:
+        return
+    rpm, tpm = limits.get('RPM'), limits.get('TPM')
+    estimate = _estimated_request_tokens(payload)
+    if tpm and estimate > tpm:
+        raise ProviderError('Request blocked by local provider TPM safety guard')
+    history = _RATE_LIMIT_HISTORY.setdefault(provider, deque())
+    while True:
+        with _RATE_LIMIT_LOCK:
+            now = time.monotonic()
+            while history and now - history[0][0] >= 60:
+                history.popleft()
+            request_limited = bool(rpm and len(history) >= rpm)
+            token_limited = bool(tpm and sum(item[1] for item in history) + estimate > tpm)
+            if not request_limited and not token_limited:
+                history.append((now, estimate))
+                return
+            wait_for = max(0.05, 60 - (now - history[0][0])) if history else 1.0
+        time.sleep(wait_for)
+
+def _post_json(url, headers, payload, timeout=None, provider=None):
     if timeout is None:
         # Provider stalls must not consume the runner's full 300-second budget.
         # Allow an operator override, but keep the timeout safely bounded.
@@ -32,6 +87,7 @@ def _post_json(url, headers, payload, timeout=None):
     # Retry only transient upstream failures. A 429 without an explicit
     # Retry-After may represent an exhausted daily quota, so do not loop it.
     for attempt in range(3):
+        _wait_for_provider_capacity(provider, payload)
         try:
             with urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
@@ -63,7 +119,7 @@ def _task_prompt(task):
     return str(task.get("prompt") or task.get("description") or task.get("input") or "")
 
 
-def _openai_compatible_execute(api_key, base_url, model_name, task, extra_headers=None):
+def _openai_compatible_execute(api_key, base_url, model_name, task, extra_headers=None, provider=None):
     if not api_key:
         raise ProviderError("AI provider API key is missing")
     is_gpt_oss = str(model_name).startswith("openai/gpt-oss-")
@@ -94,7 +150,7 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
         payload["response_format"] = {"type": "json_object"}
     headers = {"Authorization": f"Bearer {api_key}"}
     headers.update(extra_headers or {})
-    result = _post_json(base_url.rstrip("/") + "/chat/completions", headers, payload)
+    result = _post_json(base_url.rstrip("/") + "/chat/completions", headers, payload, provider=provider)
     try:
         text = result["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
@@ -130,6 +186,7 @@ class GeminiAdapter:
             f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
             {"x-goog-api-key": self.api_key},
             payload,
+            provider="gemini",
         )
         try:
             text = result["candidates"][0]["content"]["parts"][0]["text"]
@@ -165,6 +222,7 @@ class ClaudeAdapter:
                 "anthropic-version": "2023-06-01",
             },
             payload,
+            provider="claude",
         )
         try:
             text = "".join(
@@ -192,6 +250,7 @@ class GroqAdapter:
             os.environ.get("AIPP_GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
             model_name,
             task,
+            provider="groq",
         )
 
 
@@ -214,6 +273,7 @@ class OpenRouterAdapter:
                 "HTTP-Referer": os.environ.get("AIPP_OPENROUTER_SITE_URL", "https://aipp-control-panel.onrender.com"),
                 "X-Title": "AIPP",
             },
+            provider="openrouter",
         )
 
 
