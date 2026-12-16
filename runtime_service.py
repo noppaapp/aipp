@@ -843,7 +843,7 @@ def groq_provider_smoke_test():
         result = configured_adapter("groq").execute(model, {
             "capabilities": ("text", "reasoning"),
             "system": "Return only valid JSON with exactly two keys: findings and proposals. Both values must be arrays.",
-            "prompt": "Return this exact empty result object: {\\"findings\\": [], \\"proposals\\": []}.",
+            "prompt": 'Return this exact empty result object: {"findings": [], "proposals": []}.',
             "json_output": True,
             "max_output_tokens": 128,
             "reasoning_effort": "low",
