@@ -217,6 +217,16 @@ def _oauth_client_fingerprint():
         return "INVALID_OR_MISSING"
 
 
+def _semantic_result_is_complete(result):
+    """Only fully synthesized semantic results may enter the actionable intelligence queue."""
+    return (
+        isinstance(result, dict)
+        and result.get("available") is True
+        and result.get("complete") is True
+        and str(result.get("status") or "").upper() == "COMPLETE"
+    )
+
+
 def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
     if include_ai and preflight_record is None:
         raise SemanticPreflightRequired(
@@ -356,7 +366,7 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
             if include_ai:
                 noppa_semantic = analyze_with_ai(noppa_documents, cache_key=f"NOPPA:{noppa_folder_id}")
                 intelligence.setdefault("project_semantic", {})["NOPPA"] = noppa_semantic
-                if noppa_semantic.get("available"):
+                if _semantic_result_is_complete(noppa_semantic):
                     for finding in noppa_semantic.get("findings", []):
                         finding["project"] = "NOPPA"
                         for evidence in finding.get("evidence", []):
@@ -368,9 +378,9 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
                             evidence["project"] = "NOPPA"
                     intelligence["findings"].extend(noppa_semantic.get("findings", []))
                     intelligence["proposals"].extend(noppa_semantic.get("proposals", []))
-                    intelligence["project_scopes"]["NOPPA"]["ai_status"] = "AVAILABLE"
+                    intelligence["project_scopes"]["NOPPA"]["ai_status"] = "COMPLETE"
                 else:
-                    intelligence["project_scopes"]["NOPPA"]["ai_status"] = "FALLBACK"
+                    intelligence["project_scopes"]["NOPPA"]["ai_status"] = str(noppa_semantic.get("status") or "UNAVAILABLE").upper()
             else:
                 intelligence.setdefault("project_semantic", {})["NOPPA"] = {
                     "enabled": False, "available": False, "reason": "status endpoint does not run AI"
@@ -403,7 +413,7 @@ def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
     if include_ai:
         semantic = analyze_with_ai(documents, cache_key=f"AIPP:{folder_id}")
         intelligence["semantic"] = semantic
-        if semantic.get("available"):
+        if _semantic_result_is_complete(semantic):
             intelligence["proposals"].extend(semantic.get("proposals", []))
             intelligence["findings"].extend(semantic.get("findings", []))
         intelligence["proposals"].sort(key=lambda p: (str(p.get("finding_type", "")), str(p.get("target", "")), str(p.get("action", ""))))
