@@ -487,6 +487,7 @@ async function runPreflight(){
     lines.push('');
     lines.push('TOPLAM: '+(data.totals?.logical_model_calls??0)+' model çağrısı · En fazla '+(data.totals?.provider_attempt_upper_bound??0)+' sağlayıcı isteği');
     lines.push('Not: Bu bir üst sınır tahminidir; token/kota bakiyesi sağlayıcı hesabından doğrulanmaz.');
+    lines.push('Ön kontrol 15 dakika geçerlidir; belgeler veya sağlayıcı yapılandırması değişirse yeniden yapılmalıdır.');
     lines.push(data.note||'');
     result.textContent=lines.join('\n');
   }catch(error){
