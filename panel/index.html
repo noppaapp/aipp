@@ -448,6 +448,7 @@ async function runPreflight(){
   const button=document.getElementById('preflightBtn');
   const startButton=document.getElementById('startBtn');
   const result=document.getElementById('preflightResult');
+  currentPreflightId='';
   button.disabled=true;startButton.disabled=true;button.textContent='ÖN KONTROL YAPILIYOR...';
   result.classList.remove('hidden');
   result.textContent='Drive belgeleri okunuyor. Bu aşamada AI sağlayıcılarına istek gönderilmeyecek.';
