@@ -45,6 +45,44 @@ def test_preflight_reads_drive_but_never_calls_ai_or_writes(monkeypatch):
     assert "A" * 50 not in response.get_data(as_text=True)
 
 
+def test_pilot_preflight_is_one_batch_per_workspace_and_binds_token_mode(monkeypatch):
+    documents_by_folder = {
+        "aipp-folder": [{"name": "large.txt", "text": "A" * 25000}],
+        "noppa-folder": [{"name": "large.txt", "text": "B" * 25000}],
+    }
+    monkeypatch.setattr(runtime_service, "_require_runtime_token", lambda body=None: None)
+    monkeypatch.setattr(runtime_service, "get_access_token", lambda: "test-drive-token")
+    monkeypatch.setattr(runtime_service, "list_workspace_tree", lambda token, folder: [])
+    monkeypatch.setattr(
+        runtime_service, "discover_task_candidates",
+        lambda token, folder, include_content, files, cache: (
+            [], documents_by_folder[folder],
+            {"files_scanned": 1, "documents_read": 1, "documents_unreadable": 0},
+        ),
+    )
+    monkeypatch.setattr(runtime_service, "analyze_with_ai", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI must not run during preflight")))
+    monkeypatch.setenv("GDRIVE_FOLDER_ID", "aipp-folder")
+    monkeypatch.setenv("NOPPA_GDRIVE_FOLDER_ID", "noppa-folder")
+    monkeypatch.setenv("AIPP_SEMANTIC_ANALYSIS", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "configured")
+    monkeypatch.setenv("GROQ_API_KEY", "configured")
+    runtime_service._SEMANTIC_PREFLIGHTS.clear()
+
+    response = runtime_service.app.test_client().get("/api/preflight?mode=PILOT")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["preflight_purpose"] == "PILOT"
+    assert data["pilot_max_batches"] == 1
+    assert data["ai_provider_requests_sent"] == 0
+    assert data["drive_writes_performed"] is False
+    assert data["totals"]["logical_model_calls"] == 2
+    assert data["totals"]["provider_attempt_upper_bound"] == 24
+    assert all(item["plan"]["pilot_batch_count"] == 1 for item in data["workspaces"])
+    record = runtime_service._SEMANTIC_PREFLIGHTS[data["preflight_id"]]
+    assert record["mode"] == "PILOT"
+
+
 def test_preflight_requires_runtime_authentication(monkeypatch):
     monkeypatch.setattr(
         runtime_service,
