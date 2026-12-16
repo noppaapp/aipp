@@ -446,14 +446,28 @@ function updateActivity(s){const i=s.project_intelligence||{};const scan=i.drive
 const items=Array.isArray(scan.files)?scan.files:[];document.getElementById('scanFiles').innerHTML=items.length?'<details><summary>Tarama kanıtı: '+items.length+' dosyanın tamamını göster</summary>'+items.map(x=>'<div class="metric"><span>'+escapeHtml(x.name||'Adsız dosya')+'</span><b>'+(x.readable?'OKUNDU':'OKUNAMADI')+'</b></div>').join('')+'</details>':'<div class="small">Dosya bazlı tarama kaydı bulunamadı.</div>'}
 async function runPreflight(){
   const button=document.getElementById('preflightBtn');
+  const startButton=document.getElementById('startBtn');
   const result=document.getElementById('preflightResult');
-  button.disabled=true;button.textContent='ÖN KONTROL YAPILIYOR...';
+  button.disabled=true;startButton.disabled=true;button.textContent='ÖN KONTROL YAPILIYOR...';
   result.classList.remove('hidden');
   result.textContent='Drive belgeleri okunuyor. Bu aşamada AI sağlayıcılarına istek gönderilmeyecek.';
   try{
-    const response=await fetch('/api/preflight',{headers:headers(),cache:'no-store'});
-    const data=await response.json();
-    if(!response.ok||data.ok!==true)throw new Error(data.error||data.status||'Ön kontrol tamamlanamadı.');
+    const response=await fetch('/api/preflight',{method:'POST',headers:headers(),cache:'no-store'});
+    let data=await response.json();
+    if(!response.ok)throw new Error(data.error||data.status||'Ön kontrol başlatılamadı.');
+    if(data.job_id){
+      let finished=false;
+      for(let attempt=0;attempt<420;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        const poll=await fetch('/api/jobs/'+encodeURIComponent(data.job_id),{headers:headers(),cache:'no-store'});
+        const state=await poll.json();
+        if(!poll.ok)throw new Error(state.error?.error||state.error||'Ön kontrol durumu alınamadı.');
+        if(state.status==='COMPLETED'){data=state.data;finished=true;break}
+        if(state.status==='FAILED')throw new Error(state.error?.error||state.error?.status||'Ön kontrol başarısız oldu.');
+      }
+      if(!finished)throw new Error('Ön kontrol 14 dakika içinde tamamlanmadı; otomatik olarak yeniden başlatılmadı.');
+    }
+    if(data.ok!==true)throw new Error(data.error||data.status||'Ön kontrol başarısız oldu.');
     const lines=[];
     lines.push('DURUM: '+(data.status||'BİLİNMİYOR'));
     lines.push('AI sağlayıcılarına gönderilen istek: 0');
@@ -475,7 +489,7 @@ async function runPreflight(){
   }catch(error){
     result.textContent='ÖN KONTROL DURDU: '+(error.message||'Bilinmeyen hata')+'\\nAI isteği gönderilmedi.';
   }finally{
-    button.disabled=false;button.textContent='KOTA ÖN KONTROLÜ';
+    button.disabled=false;startButton.disabled=false;button.textContent='KOTA ÖN KONTROLÜ';
   }
 }
 async function run(command,forceRefresh=true){const b=document.getElementById('startBtn');b.disabled=true;b.textContent='İNCELEME SÜRÜYOR...';document.getElementById('status').textContent='İNCELEME';document.getElementById('summary').textContent='AIPP çalışma alanını inceliyor. Bu işlem arka planda sürer; sayfanın açık kalması gerekir.';try{const r=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify({command,force_refresh:!!forceRefresh})});let data=await r.json();if(!r.ok)throw new Error(data.error||'İşlem başlatılamadı.');if(data.job_id){let finished=false;for(let attempt=0;attempt<480;attempt++){await new Promise(resolve=>setTimeout(resolve,2000));const poll=await fetch('/api/jobs/'+encodeURIComponent(data.job_id),{headers:headers()});const state=await poll.json();if(!poll.ok)throw new Error(state.error||'İnceleme durumu alınamadı.');if(state.status==='COMPLETED'){data=state.data;if(!data)throw new Error('İnceleme sonucu boş döndü.');finished=true;break}}if(!finished)throw new Error('İnceleme 16 dakika içinde sonuçlanmadı. Çalışma durumu doğrulanamadı; otomatik olarak yeniden başlatılmadı.')}saveRunState(data);render(data)}catch(e){hideFlow();setVisible('errorCard',true);document.getElementById('status').textContent='İNCELEME DURDU';document.getElementById('summary').textContent='İnceleme tamamlanamadı. AIPP sonraki aşamaya geçmedi ve bu hata nedeniyle hiçbir işlem uygulanmadı.';document.getElementById('errorText').textContent=e.message||'İşlem tamamlanamadı.';b.classList.remove('hidden')}finally{b.disabled=false;b.textContent='BAŞLAT'}}
