@@ -150,7 +150,7 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
         payload["response_format"] = {"type": "json_object"}
     headers = {"Authorization": f"Bearer {api_key}"}
     headers.update(extra_headers or {})
-    result = _post_json(base_url.rstrip("/") + "/chat/completions", headers, payload)
+    result = _post_json(base_url.rstrip("/") + "/chat/completions", headers, payload, provider=provider)
     try:
         text = result["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
@@ -186,6 +186,7 @@ class GeminiAdapter:
             f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
             {"x-goog-api-key": self.api_key},
             payload,
+            provider="gemini",
         )
         try:
             text = result["candidates"][0]["content"]["parts"][0]["text"]
@@ -221,6 +222,7 @@ class ClaudeAdapter:
                 "anthropic-version": "2023-06-01",
             },
             payload,
+            provider="claude",
         )
         try:
             text = "".join(
@@ -248,7 +250,7 @@ class GroqAdapter:
             os.environ.get("AIPP_GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
             model_name,
             task,
-            provider='groq',
+            provider="groq",
         )
 
 
@@ -271,6 +273,7 @@ class OpenRouterAdapter:
                 "HTTP-Referer": os.environ.get("AIPP_OPENROUTER_SITE_URL", "https://aipp-control-panel.onrender.com"),
                 "X-Title": "AIPP",
             },
+            provider="openrouter",
         )
 
 
