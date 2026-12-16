@@ -147,7 +147,74 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
         payload["messages"].append({"role": "system", "content": system})
     payload["messages"].append({"role": "user", "content": prompt})
     if task.get("json_output"):
-        payload["response_format"] = {"type": "json_object"}
+        if is_gpt_oss and provider == "groq":
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "aipp_semantic_analysis",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "findings": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "type": {"type": "string"},
+                                        "claim": {"type": "string"},
+                                        "evidence": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "file_name": {"type": "string"},
+                                                    "quote": {"type": "string"},
+                                                },
+                                                "required": ["file_name", "quote"],
+                                                "additionalProperties": False,
+                                            },
+                                        },
+                                    },
+                                    "required": ["type", "claim", "evidence"],
+                                    "additionalProperties": False,
+                                },
+                            },
+                            "proposals": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "action": {"type": "string", "enum": ["REVIEW", "RECONCILE", "ADD"]},
+                                        "target": {"type": "string"},
+                                        "reason": {"type": "string"},
+                                        "next_action": {"type": "string"},
+                                        "evidence": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "file_name": {"type": "string"},
+                                                    "quote": {"type": "string"},
+                                                },
+                                                "required": ["file_name", "quote"],
+                                                "additionalProperties": False,
+                                            },
+                                        },
+                                        "requires_authority": {"type": "boolean"},
+                                    },
+                                    "required": ["action", "target", "reason", "next_action", "evidence", "requires_authority"],
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                        "required": ["findings", "proposals"],
+                        "additionalProperties": False,
+                    },
+                },
+            }
+        else:
+            payload["response_format"] = {"type": "json_object"}
     headers = {"Authorization": f"Bearer {api_key}"}
     headers.update(extra_headers or {})
     result = _post_json(base_url.rstrip("/") + "/chat/completions", headers, payload, provider=provider)

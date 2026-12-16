@@ -29,7 +29,14 @@ def test_groq_adapter_uses_server_side_key_and_openai_compatible_api(monkeypatch
     assert result == {"findings": [], "proposals": []}
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer test-groq-key"
-    assert captured["payload"]["response_format"] == {"type": "json_object"}
+    response_format = captured["payload"]["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "aipp_semantic_analysis"
+    assert response_format["json_schema"]["strict"] is True
+    schema = response_format["json_schema"]["schema"]
+    assert schema["required"] == ["findings", "proposals"]
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["proposals"]["items"]["properties"]["action"]["enum"] == ["REVIEW", "RECONCILE", "ADD"]
     assert captured["payload"]["max_completion_tokens"] == 2048
     assert "max_tokens" not in captured["payload"]
     assert captured["payload"]["temperature"] == 0.6
