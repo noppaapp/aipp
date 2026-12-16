@@ -165,7 +165,6 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
                                         "claim": {"type": "string"},
                                         "evidence": {
                                             "type": "array",
-                                            "minItems": 1,
                                             "items": {
                                                 "type": "object",
                                                 "properties": {
@@ -192,7 +191,6 @@ def _openai_compatible_execute(api_key, base_url, model_name, task, extra_header
                                         "next_action": {"type": "string"},
                                         "evidence": {
                                             "type": "array",
-                                            "minItems": 1,
                                             "items": {
                                                 "type": "object",
                                                 "properties": {
