@@ -1235,9 +1235,14 @@ def _execute_run(body):
                 authority_override = write_completion_approval(
                     token, folder_id, current_task, timestamp, approver, signature
                 )
+            preflight_record = (
+                _claim_semantic_preflight(body.get("preflight_id"))
+                if include_ai else None
+            )
             code, payload, stdout, stderr = _run_aipp(
                 command, task, max_attempts, include_ai=include_ai,
-                reuse_persisted_state=reuse, authority_text_override=authority_override
+                reuse_persisted_state=reuse, authority_text_override=authority_override,
+                preflight_record=preflight_record,
             )
         response_result = {
             "ok": code == 0,
@@ -1258,6 +1263,17 @@ def _execute_run(body):
             jsonify(response_result),
             200 if code == 0 else 422,
         )
+    except SemanticPreflightRequired as exc:
+        print(
+            f"AIPP_PREFLIGHT_GATE_BLOCKED command={command} message={str(exc)[:240]}",
+            flush=True,
+        )
+        return jsonify({
+            "ok": False,
+            "status": "PREFLIGHT_REQUIRED",
+            "error": str(exc),
+            "ai_provider_requests_sent": 0,
+        }), 409
     except Exception as exc:
         print(
             f"AIPP_RUN_FAILED command={command} type={type(exc).__name__} "
