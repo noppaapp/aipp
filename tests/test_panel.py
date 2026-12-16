@@ -268,6 +268,18 @@ def test_panel_blocks_approval_for_review_only_project_boot_proposals():
     assert "İNCELEME GEREKİYOR" in html
 
 
+def test_panel_exposes_separate_non_actionable_pilot_controls():
+    from pathlib import Path
+
+    html = (Path(panel_server.__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+    assert 'id="pilotPreflightBtn"' in html
+    assert 'onclick="runPreflight(\'PILOT\')"' in html
+    assert 'id="pilotStartBtn"' in html
+    assert 'onclick="run(\'PILOT\')"' in html
+    assert "currentPilotPreflightId" in html
+    assert "drive_writes_performed" in html or "Drive oturum kaydı yazılmayacak" in html
+
+
 def test_panel_readiness_uses_truthful_drive_and_authority_labels():
     from pathlib import Path
 
