@@ -334,7 +334,11 @@ def test_panel_routes_pilot_command_as_background_job(monkeypatch):
 
     def fake_runtime_request(path, method="GET", payload=None):
         calls.append((path, method, payload))
-        return {"ok": True, "job_id": "runtime-pilot-job", "status": "RUNNING"}
+        if path == "/api/run":
+            return {"ok": True, "job_id": "runtime-pilot-job", "status": "RUNNING"}
+        if path == "/api/jobs/runtime-pilot-job":
+            return {"ok": True, "status": "COMPLETED", "data": {"ok": True, "pilot_only": True}}
+        raise AssertionError(f"Unexpected runtime request: {path}")
 
     class ImmediateThread:
         def __init__(self, target, args, daemon):
