@@ -537,7 +537,7 @@ async function run(command,forceRefresh=true){
       }
       if(!finished)throw new Error('İnceleme 16 dakika içinde sonuçlanmadı. Çalışma durumu doğrulanamadı; otomatik olarak yeniden başlatılmadı.');
     }
-    saveRunState(data);render(data);
+    if(!pilot)saveRunState(data);render(data);
     if(pilot){
       document.getElementById('status').textContent='PİLOT TAMAMLANDI';
       document.getElementById('summary').textContent='Pilot sonucu yalnızca tanılama içindir. Hiçbir işlem önerisi oluşturulmadı, onay kuyruğu açılmadı ve Drive oturum kaydı yazılmadı.';
