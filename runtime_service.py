@@ -583,16 +583,7 @@ def semantic_preflight():
     semantic_enabled = os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
-    provider_keys = {
-        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
-        "openrouter": bool(os.environ.get("OPENROUTER_API_KEY", "").strip()),
-        "claude": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
-    }
-    models = [
-        item for item in DEFAULT_MODELS
-        if provider_keys.get(item.provider, False)
-    ]
+    models = _configured_semantic_models()
     model_candidates = [
         {"provider": item.provider, "model": item.model}
         for item in models
@@ -601,12 +592,14 @@ def semantic_preflight():
     try:
         token = get_access_token()
         workspaces = []
+        workspace_fingerprints = {}
         for label, env_name in (
             ("AIPP", "GDRIVE_FOLDER_ID"),
             ("NOPPA", "NOPPA_GDRIVE_FOLDER_ID"),
         ):
             folder_id = os.environ.get(env_name, "").strip()
             if not folder_id:
+                workspace_fingerprints[label] = _documents_fingerprint([])
                 workspaces.append({
                     "workspace": label,
                     "status": "NOT_CONFIGURED",
@@ -620,6 +613,7 @@ def semantic_preflight():
             _, documents, drive_scan = discover_task_candidates(
                 token, folder_id, True, files, _workspace_scan_cache(folder_id)
             )
+            workspace_fingerprints[label] = _documents_fingerprint(documents)
             chunk_count = len(_document_chunks(documents))
             plan = build_semantic_call_plan(chunk_count, len(models))
             workspaces.append({
@@ -634,6 +628,19 @@ def semantic_preflight():
 
         total_calls = sum(item["plan"]["logical_model_calls"] for item in workspaces)
         total_attempts = sum(item["plan"]["provider_attempt_upper_bound"] for item in workspaces)
+        preflight_id = uuid.uuid4().hex
+        with _SEMANTIC_PREFLIGHTS_LOCK:
+            expired = [
+                key for key, value in _SEMANTIC_PREFLIGHTS.items()
+                if time.time() - float(value.get("created_at", 0)) > _SEMANTIC_PREFLIGHT_TTL_SECONDS
+            ]
+            for key in expired:
+                _SEMANTIC_PREFLIGHTS.pop(key, None)
+            _SEMANTIC_PREFLIGHTS[preflight_id] = {
+                "created_at": time.time(),
+                "model_signature": _semantic_model_signature(models),
+                "workspace_fingerprints": workspace_fingerprints,
+            }
         return jsonify({
             "ok": True,
             "status": (
@@ -643,6 +650,8 @@ def semantic_preflight():
             "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
             "semantic_analysis_enabled": semantic_enabled,
             "provider_candidates": model_candidates,
+            "preflight_id": preflight_id,
+            "preflight_expires_in_seconds": _SEMANTIC_PREFLIGHT_TTL_SECONDS,
             "max_http_attempts_per_model": 3,
             "workspaces": workspaces,
             "totals": {
