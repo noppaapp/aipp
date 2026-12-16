@@ -229,7 +229,7 @@ def command():
         command_name = str(body.get('command') or 'BAŞLA').strip().upper()
         task = str(body.get('task') or '').strip()
         payload = {'command': command_name, 'task': task or None, 'max_attempts': int(body.get('max_attempts') or 3), 'force_refresh': bool(body.get('force_refresh', False))}
-        for field in ('signature', 'approver', 'timestamp'):
+        for field in ('signature', 'approver', 'timestamp', 'preflight_id'):
             value = body.get(field)
             if isinstance(value, str) and value.strip():
                 payload[field] = value.strip()

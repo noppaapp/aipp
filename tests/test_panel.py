@@ -27,7 +27,7 @@ def test_panel_delegates_commands_to_runtime_without_disk_state(monkeypatch, tmp
     response = client.post(
         "/api/command",
         headers={"X-AIPP-Panel-Token": "test-panel-token"},
-        json={"command": "BAŞLA"},
+        json={"command": "BAŞLA", "preflight_id": "preflight-test-token"},
     )
 
     assert response.status_code == 202
@@ -39,7 +39,7 @@ def test_panel_delegates_commands_to_runtime_without_disk_state(monkeypatch, tmp
         (
             "/api/run",
             "POST",
-            {"command": "BAŞLA", "task": None, "max_attempts": 3, "force_refresh": False},
+            {"command": "BAŞLA", "task": None, "max_attempts": 3, "force_refresh": False, "preflight_id": "preflight-test-token"},
         )
     ]
     assert not (tmp_path / "aipp_state.json").exists()

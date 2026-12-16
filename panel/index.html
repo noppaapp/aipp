@@ -267,7 +267,7 @@ async function downloadInventory(){
   }catch(error){status.textContent='Envanter alınamadı: '+(error.message||'Bilinmeyen hata');}
   finally{button.disabled=false;button.textContent='ENVANTERİ İNDİR'}
 }
-let suggestedTask='',currentProposal=null,lastRunState=null;
+let suggestedTask='',currentProposal=null,lastRunState=null,currentPreflightId='';
 function normalizeState(data){if(data&&data.result&&typeof data.result==='object')return data.result;if(data&&data.stdout){try{return JSON.parse(data.stdout.split(/\r?\n/).filter(Boolean).pop())}catch(_){}}return data||{}}
 function saveRunState(data){try{localStorage.setItem('aipp_last_run_state',JSON.stringify(data))}catch(_){}}
 function loadRunState(){try{const v=localStorage.getItem('aipp_last_run_state');return v?JSON.parse(v):null}catch(_){return null}}
@@ -448,6 +448,7 @@ async function runPreflight(){
   const button=document.getElementById('preflightBtn');
   const startButton=document.getElementById('startBtn');
   const result=document.getElementById('preflightResult');
+  currentPreflightId='';
   button.disabled=true;startButton.disabled=true;button.textContent='ÖN KONTROL YAPILIYOR...';
   result.classList.remove('hidden');
   result.textContent='Drive belgeleri okunuyor. Bu aşamada AI sağlayıcılarına istek gönderilmeyecek.';
@@ -468,6 +469,8 @@ async function runPreflight(){
       if(!finished)throw new Error('Ön kontrol 14 dakika içinde tamamlanmadı; otomatik olarak yeniden başlatılmadı.');
     }
     if(data.ok!==true)throw new Error(data.error||data.status||'Ön kontrol başarısız oldu.');
+    if(!data.preflight_id)throw new Error('Sunucu geçerli ön kontrol anahtarı üretmedi. BAŞLAT güvenlik nedeniyle kapalı.');
+    currentPreflightId=data.preflight_id;
     const lines=[];
     lines.push('DURUM: '+(data.status||'BİLİNMİYOR'));
     lines.push('AI sağlayıcılarına gönderilen istek: 0');
@@ -484,6 +487,7 @@ async function runPreflight(){
     lines.push('');
     lines.push('TOPLAM: '+(data.totals?.logical_model_calls??0)+' model çağrısı · En fazla '+(data.totals?.provider_attempt_upper_bound??0)+' sağlayıcı isteği');
     lines.push('Not: Bu bir üst sınır tahminidir; token/kota bakiyesi sağlayıcı hesabından doğrulanmaz.');
+    lines.push('Ön kontrol 15 dakika geçerlidir; belgeler veya sağlayıcı yapılandırması değişirse yeniden yapılmalıdır.');
     lines.push(data.note||'');
     result.textContent=lines.join('\n');
   }catch(error){
@@ -492,7 +496,47 @@ async function runPreflight(){
     button.disabled=false;startButton.disabled=false;button.textContent='KOTA ÖN KONTROLÜ';
   }
 }
-async function run(command,forceRefresh=true){const b=document.getElementById('startBtn');b.disabled=true;b.textContent='İNCELEME SÜRÜYOR...';document.getElementById('status').textContent='İNCELEME';document.getElementById('summary').textContent='AIPP çalışma alanını inceliyor. Bu işlem arka planda sürer; sayfanın açık kalması gerekir.';try{const r=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify({command,force_refresh:!!forceRefresh})});let data=await r.json();if(!r.ok)throw new Error(data.error||'İşlem başlatılamadı.');if(data.job_id){let finished=false;for(let attempt=0;attempt<480;attempt++){await new Promise(resolve=>setTimeout(resolve,2000));const poll=await fetch('/api/jobs/'+encodeURIComponent(data.job_id),{headers:headers()});const state=await poll.json();if(!poll.ok)throw new Error(state.error||'İnceleme durumu alınamadı.');if(state.status==='COMPLETED'){data=state.data;if(!data)throw new Error('İnceleme sonucu boş döndü.');finished=true;break}}if(!finished)throw new Error('İnceleme 16 dakika içinde sonuçlanmadı. Çalışma durumu doğrulanamadı; otomatik olarak yeniden başlatılmadı.')}saveRunState(data);render(data)}catch(e){hideFlow();setVisible('errorCard',true);document.getElementById('status').textContent='İNCELEME DURDU';document.getElementById('summary').textContent='İnceleme tamamlanamadı. AIPP sonraki aşamaya geçmedi ve bu hata nedeniyle hiçbir işlem uygulanmadı.';document.getElementById('errorText').textContent=e.message||'İşlem tamamlanamadı.';b.classList.remove('hidden')}finally{b.disabled=false;b.textContent='BAŞLAT'}}
+async function run(command,forceRefresh=true){
+  const b=document.getElementById('startBtn');
+  if(command==='BAŞLA'&&!currentPreflightId){
+    const result=document.getElementById('preflightResult');
+    result.classList.remove('hidden');
+    result.textContent='AI analizi başlatılmadı. Önce KOTA ÖN KONTROLÜ düğmesini çalıştır; güncel ön kontrol olmadan devam edilemez.';
+    return;
+  }
+  const preflightId=command==='BAŞLA'?currentPreflightId:'';
+  if(command==='BAŞLA')currentPreflightId='';
+  b.disabled=true;b.textContent='İNCELEME SÜRÜYOR...';
+  document.getElementById('status').textContent='İNCELEME';
+  document.getElementById('summary').textContent='AIPP çalışma alanını inceliyor. Bu işlem arka planda sürer; sayfanın açık kalması gerekir.';
+  try{
+    const payload={command,force_refresh:!!forceRefresh};
+    if(preflightId)payload.preflight_id=preflightId;
+    const r=await fetch('/api/command',{method:'POST',headers:headers(),body:JSON.stringify(payload)});
+    let data=await r.json();
+    if(!r.ok)throw new Error(data.error||'İşlem başlatılamadı.');
+    if(data.job_id){
+      let finished=false;
+      for(let attempt=0;attempt<480;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        const poll=await fetch('/api/jobs/'+encodeURIComponent(data.job_id),{headers:headers()});
+        const state=await poll.json();
+        if(!poll.ok)throw new Error(state.error||'İnceleme durumu alınamadı.');
+        if(state.status==='COMPLETED'){data=state.data;if(!data)throw new Error('İnceleme sonucu boş döndü.');finished=true;break}
+      }
+      if(!finished)throw new Error('İnceleme 16 dakika içinde sonuçlanmadı. Çalışma durumu doğrulanamadı; otomatik olarak yeniden başlatılmadı.');
+    }
+    saveRunState(data);render(data);
+  }catch(e){
+    hideFlow();setVisible('errorCard',true);
+    document.getElementById('status').textContent='İNCELEME DURDU';
+    document.getElementById('summary').textContent='İnceleme tamamlanamadı. AIPP sonraki aşamaya geçmedi.';
+    document.getElementById('errorText').textContent=e.message||'İşlem tamamlanamadı.';
+    b.classList.remove('hidden');
+  }finally{
+    b.disabled=false;b.textContent='BAŞLAT';
+  }
+}
 async function requestApproval(){
   if(isReviewOnlyProposal(currentProposal)){showReview();return;}
   if(!suggestedTask)return;

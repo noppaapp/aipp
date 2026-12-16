@@ -40,6 +40,8 @@ def test_preflight_reads_drive_but_never_calls_ai_or_writes(monkeypatch):
     assert len(data["provider_candidates"]) == 3
     assert [item["chunk_count"] for item in data["workspaces"]] == [2, 1]
     assert data["totals"]["logical_model_calls"] == 5
+    assert isinstance(data["preflight_id"], str) and data["preflight_id"]
+    assert data["preflight_id"] in runtime_service._SEMANTIC_PREFLIGHTS
     assert "A" * 50 not in response.get_data(as_text=True)
 
 
@@ -54,3 +56,89 @@ def test_preflight_requires_runtime_authentication(monkeypatch):
 
     assert response.status_code == 401
     assert response.get_json()["ok"] is False
+
+
+def test_execute_run_blocks_basta_without_preflight_before_runner(monkeypatch):
+    monkeypatch.setattr(runtime_service, "_load_session_state", lambda: None)
+    monkeypatch.setattr(
+        runtime_service,
+        "_run_aipp",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("AI runner must not start without preflight")
+        ),
+    )
+
+    with runtime_service.app.test_request_context("/api/run", method="POST"):
+        response, status_code = runtime_service._execute_run({"command": "BAŞLA"})
+
+    assert status_code == 409
+    assert response.get_json()["status"] == "PREFLIGHT_REQUIRED"
+    assert response.get_json()["ai_provider_requests_sent"] == 0
+
+
+def test_semantic_preflight_token_is_single_use_and_fingerprint_bound(monkeypatch):
+    import time
+    import pytest
+
+    documents = [{"name": "spec.md", "text": "approved source snapshot"}]
+    token = "one-time-token"
+    monkeypatch.setenv("GEMINI_API_KEY", "configured")
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        token: {
+            "created_at": time.time(),
+            "model_signature": runtime_service._semantic_model_signature(),
+            "workspace_fingerprints": {
+                "AIPP": runtime_service._documents_fingerprint(documents)
+            },
+        }
+    })
+
+    claimed = runtime_service._claim_semantic_preflight(token)
+    assert claimed["workspace_fingerprints"]["AIPP"] == runtime_service._documents_fingerprint(documents)
+
+    with pytest.raises(runtime_service.SemanticPreflightRequired):
+        runtime_service._claim_semantic_preflight(token)
+
+    with pytest.raises(runtime_service.SemanticPreflightRequired):
+        runtime_service._validate_preflight_documents(
+            claimed, "AIPP", [{"name": "spec.md", "text": "changed after preflight"}]
+        )
+
+
+def test_drive_context_fails_closed_before_drive_access_without_preflight(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(
+        runtime_service,
+        "get_access_token",
+        lambda: (_ for _ in ()).throw(AssertionError("Drive must not be read")),
+    )
+
+    with pytest.raises(runtime_service.SemanticPreflightRequired):
+        runtime_service._drive_context(include_ai=True)
+
+
+def test_preflight_token_expires_and_model_registry_change_invalidates_it(monkeypatch):
+    import time
+    import pytest
+
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        "expired": {
+            "created_at": time.time() - runtime_service._SEMANTIC_PREFLIGHT_TTL_SECONDS - 1,
+            "model_signature": runtime_service._semantic_model_signature(),
+            "workspace_fingerprints": {},
+        }
+    })
+    with pytest.raises(runtime_service.SemanticPreflightRequired, match="süresi doldu"):
+        runtime_service._claim_semantic_preflight("expired")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "configured-after-preflight")
+    monkeypatch.setattr(runtime_service, "_SEMANTIC_PREFLIGHTS", {
+        "changed-models": {
+            "created_at": time.time(),
+            "model_signature": runtime_service._semantic_model_signature(models=()),
+            "workspace_fingerprints": {},
+        }
+    })
+    with pytest.raises(runtime_service.SemanticPreflightRequired, match="yapılandırması"):
+        runtime_service._claim_semantic_preflight("changed-models")

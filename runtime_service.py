@@ -53,6 +53,86 @@ def _workspace_scan_cache(folder_id):
             folder_id, {"inventory": {}, "inventory_initialized": False, "documents": {}}
         )
 
+
+_SEMANTIC_PREFLIGHTS = {}
+_SEMANTIC_PREFLIGHTS_LOCK = threading.Lock()
+_SEMANTIC_PREFLIGHT_TTL_SECONDS = 900
+
+
+class SemanticPreflightRequired(RuntimeError):
+    pass
+
+
+def _configured_semantic_models():
+    enabled = {
+        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
+        "openrouter": bool(os.environ.get("OPENROUTER_API_KEY", "").strip()),
+        "claude": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
+    }
+    return tuple(item for item in DEFAULT_MODELS if enabled.get(item.provider, False))
+
+
+def _semantic_model_signature(models=None):
+    models = tuple(models if models is not None else _configured_semantic_models())
+    payload = [
+        {"provider": item.provider, "model": item.model, "priority": item.priority}
+        for item in models
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _documents_fingerprint(documents):
+    payload = [
+        {"name": str(item.get("name") or ""), "text": str(item.get("text") or "")}
+        for item in documents
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _claim_semantic_preflight(preflight_id):
+    if not isinstance(preflight_id, str) or not preflight_id.strip():
+        raise SemanticPreflightRequired(
+            "HALT: Önce KOTA ÖN KONTROLÜ tamamlanmalı. AI analizi başlatılmadı."
+        )
+    now = time.time()
+    with _SEMANTIC_PREFLIGHTS_LOCK:
+        record = _SEMANTIC_PREFLIGHTS.get(preflight_id)
+        if not isinstance(record, dict):
+            raise SemanticPreflightRequired(
+                "HALT: Ön kontrol kaydı bulunamadı veya Runtime yeniden başladı. Ön kontrolü tekrar çalıştır."
+            )
+        if now - float(record.get("created_at", 0)) > _SEMANTIC_PREFLIGHT_TTL_SECONDS:
+            _SEMANTIC_PREFLIGHTS.pop(preflight_id, None)
+            raise SemanticPreflightRequired(
+                "HALT: Ön kontrolün süresi doldu. AI analizi başlamadı; ön kontrolü yenile."
+            )
+        if record.get("model_signature") != _semantic_model_signature():
+            _SEMANTIC_PREFLIGHTS.pop(preflight_id, None)
+            raise SemanticPreflightRequired(
+                "HALT: AI sağlayıcı yapılandırması ön kontrolden sonra değişti. Ön kontrolü yenile."
+            )
+        return _SEMANTIC_PREFLIGHTS.pop(preflight_id)
+
+
+def _validate_preflight_documents(record, workspace, documents):
+    if not isinstance(record, dict):
+        raise SemanticPreflightRequired(
+            "HALT: Geçerli ön kontrol kaydı yok. AI analizi başlatılmadı."
+        )
+    expected = (record.get("workspace_fingerprints") or {}).get(workspace)
+    actual = _documents_fingerprint(documents)
+    if expected != actual:
+        raise SemanticPreflightRequired(
+            f"HALT: {workspace} Drive belgeleri ön kontrolden sonra değişti. "
+            "AI analizi başlatılmadı; ön kontrolü tekrar çalıştır."
+        )
+
+
 def _load_session_state():
     try:
         if SESSION_STATE_PATH.exists():
@@ -137,7 +217,11 @@ def _oauth_client_fingerprint():
         return "INVALID_OR_MISSING"
 
 
-def _drive_context(include_ai=True, recovery_mode=False):
+def _drive_context(include_ai=True, recovery_mode=False, preflight_record=None):
+    if include_ai and preflight_record is None:
+        raise SemanticPreflightRequired(
+            "HALT: Geçerli kota ön kontrolü olmadan AI analizi başlatılamaz."
+        )
     token = get_access_token()
     folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
     if not folder_id:
@@ -219,6 +303,8 @@ def _drive_context(include_ai=True, recovery_mode=False):
     candidates, documents, drive_scan = discover_task_candidates(
         token, folder_id, True, files, workspace_cache
     )
+    if include_ai and preflight_record is not None:
+        _validate_preflight_documents(preflight_record, "AIPP", documents)
     documents_by_id = {item.get("id"): item.get("text") for item in documents}
     boot_text = documents_by_id.get(boot_info.get("id"))
     if boot_text is None:
@@ -247,6 +333,8 @@ def _drive_context(include_ai=True, recovery_mode=False):
             _, noppa_documents, noppa_scan = discover_task_candidates(
                 token, noppa_folder_id, True, noppa_files, noppa_cache
             )
+            if include_ai and preflight_record is not None:
+                _validate_preflight_documents(preflight_record, "NOPPA", noppa_documents)
             noppa_intelligence = analyze_documents(noppa_documents)
             for finding in noppa_intelligence.get("findings", []):
                 finding["project"] = "NOPPA"
@@ -299,10 +387,14 @@ def _drive_context(include_ai=True, recovery_mode=False):
             )
         except Exception as exc:
             print(f"NOPPA_DRIVE_DISCOVERY_ERROR type={type(exc).__name__} message={str(exc)[:240]}", flush=True)
+            if include_ai and preflight_record is not None:
+                raise
             intelligence["project_scopes"]["NOPPA"] = {
                 "configured": True, "status": "ACCESS_ERROR", "error": str(exc)[:240]
             }
     else:
+        if include_ai and preflight_record is not None:
+            _validate_preflight_documents(preflight_record, "NOPPA", [])
         intelligence["project_scopes"]["NOPPA"] = {
             "configured": False, "status": "NOT_CONFIGURED",
             "message": "Set NOPPA_GDRIVE_FOLDER_ID to the Noppa Google Drive folder ID."
@@ -341,7 +433,7 @@ def _drive_context(include_ai=True, recovery_mode=False):
     return boot_text, authority_text, candidates, intelligence
 
 
-def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persisted_state=False, authority_text_override=None, reset_session_state=False, recovery_mode=False):
+def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persisted_state=False, authority_text_override=None, reset_session_state=False, recovery_mode=False, preflight_record=None):
     session_state = None if reset_session_state else _load_session_state()
     if isinstance(session_state, dict) and isinstance(session_state.get("result"), dict):
         session_state = session_state["result"]
@@ -351,7 +443,8 @@ def _run_aipp(command, task=None, max_attempts=3, include_ai=True, reuse_persist
         boot_text, authority_text, candidates, intelligence = "", "", [], {"version":"0","findings":[],"proposals":[]}
     else:
         boot_text, authority_text, candidates, intelligence = _drive_context(
-            include_ai=include_ai, recovery_mode=recovery_mode
+            include_ai=include_ai, recovery_mode=recovery_mode,
+            preflight_record=preflight_record,
         )
 
     env = os.environ.copy()
@@ -494,16 +587,7 @@ def semantic_preflight():
     semantic_enabled = os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
-    provider_keys = {
-        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
-        "openrouter": bool(os.environ.get("OPENROUTER_API_KEY", "").strip()),
-        "claude": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
-    }
-    models = [
-        item for item in DEFAULT_MODELS
-        if provider_keys.get(item.provider, False)
-    ]
+    models = _configured_semantic_models()
     model_candidates = [
         {"provider": item.provider, "model": item.model}
         for item in models
@@ -512,12 +596,14 @@ def semantic_preflight():
     try:
         token = get_access_token()
         workspaces = []
+        workspace_fingerprints = {}
         for label, env_name in (
             ("AIPP", "GDRIVE_FOLDER_ID"),
             ("NOPPA", "NOPPA_GDRIVE_FOLDER_ID"),
         ):
             folder_id = os.environ.get(env_name, "").strip()
             if not folder_id:
+                workspace_fingerprints[label] = _documents_fingerprint([])
                 workspaces.append({
                     "workspace": label,
                     "status": "NOT_CONFIGURED",
@@ -531,6 +617,7 @@ def semantic_preflight():
             _, documents, drive_scan = discover_task_candidates(
                 token, folder_id, True, files, _workspace_scan_cache(folder_id)
             )
+            workspace_fingerprints[label] = _documents_fingerprint(documents)
             chunk_count = len(_document_chunks(documents))
             plan = build_semantic_call_plan(chunk_count, len(models))
             workspaces.append({
@@ -545,6 +632,19 @@ def semantic_preflight():
 
         total_calls = sum(item["plan"]["logical_model_calls"] for item in workspaces)
         total_attempts = sum(item["plan"]["provider_attempt_upper_bound"] for item in workspaces)
+        preflight_id = uuid.uuid4().hex
+        with _SEMANTIC_PREFLIGHTS_LOCK:
+            expired = [
+                key for key, value in _SEMANTIC_PREFLIGHTS.items()
+                if time.time() - float(value.get("created_at", 0)) > _SEMANTIC_PREFLIGHT_TTL_SECONDS
+            ]
+            for key in expired:
+                _SEMANTIC_PREFLIGHTS.pop(key, None)
+            _SEMANTIC_PREFLIGHTS[preflight_id] = {
+                "created_at": time.time(),
+                "model_signature": _semantic_model_signature(models),
+                "workspace_fingerprints": workspace_fingerprints,
+            }
         return jsonify({
             "ok": True,
             "status": (
@@ -554,6 +654,8 @@ def semantic_preflight():
             "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
             "semantic_analysis_enabled": semantic_enabled,
             "provider_candidates": model_candidates,
+            "preflight_id": preflight_id,
+            "preflight_expires_in_seconds": _SEMANTIC_PREFLIGHT_TTL_SECONDS,
             "max_http_attempts_per_model": 3,
             "workspaces": workspaces,
             "totals": {
@@ -1137,9 +1239,14 @@ def _execute_run(body):
                 authority_override = write_completion_approval(
                     token, folder_id, current_task, timestamp, approver, signature
                 )
+            preflight_record = (
+                _claim_semantic_preflight(body.get("preflight_id"))
+                if include_ai else None
+            )
             code, payload, stdout, stderr = _run_aipp(
                 command, task, max_attempts, include_ai=include_ai,
-                reuse_persisted_state=reuse, authority_text_override=authority_override
+                reuse_persisted_state=reuse, authority_text_override=authority_override,
+                preflight_record=preflight_record,
             )
         response_result = {
             "ok": code == 0,
@@ -1160,6 +1267,17 @@ def _execute_run(body):
             jsonify(response_result),
             200 if code == 0 else 422,
         )
+    except SemanticPreflightRequired as exc:
+        print(
+            f"AIPP_PREFLIGHT_GATE_BLOCKED command={command} message={str(exc)[:240]}",
+            flush=True,
+        )
+        return jsonify({
+            "ok": False,
+            "status": "PREFLIGHT_REQUIRED",
+            "error": str(exc),
+            "ai_provider_requests_sent": 0,
+        }), 409
     except Exception as exc:
         print(
             f"AIPP_RUN_FAILED command={command} type={type(exc).__name__} "

@@ -59,6 +59,10 @@ def call(client, command, task=None, **extra):
         body["task"] = task
     body.update(extra)
     headers = {"X-AIPP-Runtime-Token": "test-runtime-token"}
+    if command == "BAŞLA" and not body.get("preflight_id"):
+        preflight = client.get("/api/preflight", headers=headers)
+        assert preflight.status_code == 200, preflight.get_json()
+        body["preflight_id"] = preflight.get_json()["preflight_id"]
     response = client.post("/api/run", json=body, headers=headers)
     data = response.get_json()
     if command == "BAŞLA" and response.status_code == 202 and data.get("job_id"):
