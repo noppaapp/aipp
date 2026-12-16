@@ -41,9 +41,9 @@ def test_noppa_and_aipp_known_call_estimates():
 def test_provider_attempt_upper_bound_accounts_for_model_quarantine():
     plan = build_semantic_call_plan(12, configured_model_count=5)
 
-    # Four models may fail once with up to three HTTP attempts each; the
-    # remaining model can then serve all 19 logical calls.
-    assert plan["provider_attempt_upper_bound"] == 31
+    # The plan may exhaust all five models on its final logical call:
+    # 18 successful calls plus up to 15 transient HTTP attempts.
+    assert plan["provider_attempt_upper_bound"] == 33
     assert plan["max_http_attempts_per_model"] == 3
 
 
