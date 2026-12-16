@@ -278,6 +278,10 @@ def test_panel_exposes_separate_non_actionable_pilot_controls():
     assert 'onclick="run(\'PILOT\')"' in html
     assert "currentPilotPreflightId" in html
     assert "drive_writes_performed" in html or "Drive oturum kaydı yazılmayacak" in html
+    assert "function renderPilotOutcome(data)" in html
+    assert "PİLOT KISMEN BAŞARILI" in html
+    assert "PİLOT SONUCU DOĞRULANAMADI" in html
+    assert "document.getElementById('status').textContent='PİLOT TAMAMLANDI';" not in html
 
 
 def test_panel_readiness_uses_truthful_drive_and_authority_labels():
