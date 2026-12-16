@@ -13,7 +13,7 @@ from ai.preflight import build_semantic_call_plan
         (4, [2], 7),
         (10, [4, 2], 17),
         (12, [4, 2], 19),
-        (27, [9, 3], 39),
+        (27, [9, 3], 40),
     ],
 )
 def test_semantic_call_plan_matches_batch_and_hierarchical_synthesis(
