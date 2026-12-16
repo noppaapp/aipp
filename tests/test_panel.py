@@ -279,3 +279,30 @@ def test_panel_readiness_uses_truthful_drive_and_authority_labels():
     assert "Noppa Drive tanımlı" in html
     assert "Yetki anahtarı tanımlı" in html
     assert "Noppa Drive bağlı" not in html
+
+
+def test_panel_preflight_requires_auth_and_forwards_read_only_runtime_call(monkeypatch):
+    calls = []
+
+    def fake_runtime_request(path, method="GET", payload=None):
+        calls.append((path, method, payload))
+        return {
+            "ok": True,
+            "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
+            "ai_provider_requests_sent": 0,
+        }
+
+    monkeypatch.setattr(panel_server, "runtime_request", fake_runtime_request)
+    monkeypatch.setattr(panel_server, "PANEL_TOKEN", "test-panel-token")
+    client = panel_server.app.test_client()
+
+    unauthorized = client.get("/api/preflight")
+    authorized = client.get(
+        "/api/preflight",
+        headers={"X-AIPP-Panel-Token": "test-panel-token"},
+    )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+    assert authorized.get_json()["ai_provider_requests_sent"] == 0
+    assert calls == [("/api/preflight", "GET", None)]
