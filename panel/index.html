@@ -450,7 +450,7 @@ async function runPreflight(mode='FULL'){
   const startButton=document.getElementById(pilot?'pilotStartBtn':'startBtn');
   const result=document.getElementById('preflightResult');
   currentPreflightId='';currentPilotPreflightId='';
-  button.disabled=true;startButton.disabled=true;button.textContent=pilot?'PİLOT ÖN KONTROLÜ YAPILIYOR...':'ÖN KONTROL YAPILIYOR...';
+  document.getElementById('startBtn').disabled=true;document.getElementById('pilotStartBtn').disabled=true;button.disabled=true;startButton.disabled=true;button.textContent=pilot?'PİLOT ÖN KONTROLÜ YAPILIYOR...':'ÖN KONTROL YAPILIYOR...';
   result.classList.remove('hidden');
   result.textContent=pilot?'Pilot kapsamı hesaplanıyor. Henüz AI sağlayıcısına istek gönderilmeyecek.':'Drive belgeleri okunuyor. Bu aşamada AI sağlayıcılarına istek gönderilmeyecek.';
   try{
@@ -471,6 +471,7 @@ async function runPreflight(mode='FULL'){
     }
     if(data.ok!==true)throw new Error(data.error||data.status||'Ön kontrol başarısız oldu.');
     if(!data.preflight_id)throw new Error('Sunucu geçerli ön kontrol anahtarı üretmedi. Başlatma güvenlik nedeniyle kapalı.');
+    if(pilot&&data.status!=='PREFLIGHT_READY')throw new Error('Pilot için anlamsal analiz etkin ve en az bir sağlayıcı adayı yapılandırılmış olmalı. AI isteği gönderilmedi.');
     if(pilot){currentPilotPreflightId=data.preflight_id;startButton.disabled=false;}
     else{currentPreflightId=data.preflight_id;startButton.disabled=false;}
     const lines=[];
