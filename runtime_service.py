@@ -841,18 +841,24 @@ def groq_provider_smoke_test():
     started = time.monotonic()
     try:
         result = configured_adapter("groq").execute(model, {
-            "capabilities": ("text",),
-            "prompt": "Reply with exactly the text AIPP_OK and nothing else.",
-            "json_output": False,
+            "capabilities": ("text", "reasoning"),
+            "system": "Return only valid JSON with exactly two keys: findings and proposals. Both values must be arrays.",
+            "prompt": 'Return this exact empty result object: {"findings": [], "proposals": []}.',
+            "json_output": True,
             "max_output_tokens": 128,
             "reasoning_effort": "low",
         })
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        if not isinstance(result, str) or result.strip() != "AIPP_OK":
-            print("AIPP_PROVIDER_SMOKE_TEST provider=groq outcome=INVALID_RESPONSE", flush=True)
+        if (
+            not isinstance(result, dict)
+            or set(result) != {"findings", "proposals"}
+            or not isinstance(result.get("findings"), list)
+            or not isinstance(result.get("proposals"), list)
+        ):
+            print("AIPP_PROVIDER_SMOKE_TEST provider=groq outcome=INVALID_JSON_STRUCTURE", flush=True)
             return jsonify({
                 "ok": False, "provider": "groq", "model": model.model,
-                "status": "INVALID_RESPONSE", "message": "Groq yanıt verdi ancak kısa bağlantı yanıtı beklenen biçimde değildi.",
+                "status": "INVALID_RESPONSE", "message": "Groq yanıt verdi ancak anlamsal analiz JSON yapısı doğrulanamadı.",
                 "duration_ms": elapsed_ms,
             }), 502
         print(f"AIPP_PROVIDER_SMOKE_TEST provider=groq model={model.model} outcome=SUCCESS duration_ms={elapsed_ms}", flush=True)
