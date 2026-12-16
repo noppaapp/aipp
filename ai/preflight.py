@@ -51,8 +51,14 @@ def build_semantic_call_plan(
             logical_model_calls
             + (configured_model_count - 1) * max_http_attempts_per_model
         )
+        exhausted_on_final_call_bound = (
+            max(0, logical_model_calls - 1)
+            + configured_model_count * max_http_attempts_per_model
+        )
         provider_attempt_upper_bound = max(
-            all_models_fail_bound, surviving_model_bound
+            all_models_fail_bound,
+            surviving_model_bound,
+            exhausted_on_final_call_bound,
         )
 
     return {
@@ -73,7 +79,8 @@ def build_semantic_call_plan(
             "a reliable substitute for provider tokenization."
         ),
         "provider_usage_note": (
-            "The attempt ceiling is conservative and assumes transient retries "
-            "reach the configured per-model maximum. Actual usage can be lower."
+            "The attempt ceiling is conservative. Each model can be quarantined "
+            "after up to the configured transient HTTP retries; the plan can stop "
+            "early if every model is exhausted. Actual usage can be lower."
         ),
     }
