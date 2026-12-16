@@ -12,13 +12,14 @@ class ModelSpec:
 
 
 DEFAULT_MODELS = (
-    # Keep Gemini first. If both Gemini variants fail (including quota errors),
-    # try Groq, then OpenRouter, and finally Claude when configured.
-    ModelSpec("gemini", "flash", frozenset({"text", "code", "reasoning", "fast"}), 100),
-    ModelSpec("gemini", "pro", frozenset({"text", "code", "reasoning"}), 90),
-    ModelSpec("groq", "openai/gpt-oss-120b", frozenset({"text", "code", "reasoning", "fast"}), 85),
+    # Prefer the verified free Groq route first. Fall back to OpenRouter,
+    # then Gemini (whose current free-tier quota is exhausted), and Claude
+    # only when configured.
+    ModelSpec("groq", "openai/gpt-oss-120b", frozenset({"text", "code", "reasoning", "fast"}), 100),
     ModelSpec("openrouter", "openrouter/free", frozenset({"text", "code", "reasoning", "fast"}), 80),
-    ModelSpec("claude", "sonnet", frozenset({"text", "code", "reasoning"}), 70),
+    ModelSpec("gemini", "flash", frozenset({"text", "code", "reasoning", "fast"}), 70),
+    ModelSpec("gemini", "pro", frozenset({"text", "code", "reasoning"}), 60),
+    ModelSpec("claude", "sonnet", frozenset({"text", "code", "reasoning"}), 50),
 )
 
 
