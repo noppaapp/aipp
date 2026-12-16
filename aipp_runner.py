@@ -255,6 +255,7 @@ def reconcile_project_intelligence(state, intelligence):
         "drive_scan": intelligence.get("drive_scan", {}),
         "semantic": intelligence.get("semantic", {}),
         "project_semantic": intelligence.get("project_semantic", {}),
+        "semantic_pilot": bool(intelligence.get("semantic_pilot")),
         "queue": [{"id":x.get("id"),"title":x.get("title"),"priority":x.get("priority",50),"finding_type":x.get("source",{}).get("finding_type")} for x in future],
     }
     if intelligence.get("proposals"):
@@ -353,6 +354,25 @@ def initialize_state(state, workspace):
     state = reconcile_project_intelligence(state, intelligence)
     state["workspace_map"] = build_workspace_map(boot_text, discovered_tasks, intelligence)
     lifecycle = state.setdefault("task_lifecycle", {})
+    if intelligence.get("semantic_pilot"):
+        # A pilot is a diagnostic sample only. It must never create, preserve,
+        # or surface executable work in the operator's session queue.
+        lifecycle["NOW"] = None
+        for bucket in ("DEFERRED", "BLOCKED", "FUTURE", "REFERENCE", "COMPLETED"):
+            lifecycle[bucket] = []
+        state["intelligence_queue"] = []
+        state["status"] = "PILOT_PARTIAL"
+        state["step"] = 0
+        state["pilot"] = {
+            "status": "NON_ACTIONABLE_SAMPLE",
+            "actionable_proposals_created": 0,
+            "session_state_persisted": False,
+            "drive_writes_performed": False,
+        }
+        state.setdefault("authority_gate", {})["pending_approval"] = None
+        state["authority_gate"]["pending_proposal_id"] = None
+        state["authority_gate"]["last_action"] = "SEMANTIC_PILOT_NO_ACTIONS"
+        return state
     # A concrete passive proof signal must win over the generic workspace-review fallback.
     state = recommend_next_proposal(state, workspace)
     # If the current scan produced evidence-backed proposals, never manufacture
@@ -654,7 +674,7 @@ def main():
     if command in {"APPROVE", "EXECUTE", "EXECUTE_APPROVED", "CONTINUE", "COMPLETE"}:
         if not os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip():
             raise RuntimeError("HALT: AIPP_AUTHORITY_PUBKEY is required. Unsigned authority decisions are disabled.")
-    if command == "BAŞLA":
+    if command in {"BAŞLA", "PILOT"}:
         state = initialize_state(state, ".")
     elif command == "REQUEST_APPROVAL":
         if not args.task:
