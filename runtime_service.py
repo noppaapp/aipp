@@ -33,7 +33,8 @@ from project_intelligence import (
     build_boot_version_update_proposal,
     build_project_boot_structure_review_proposal,
 )
-from project_intelligence_ai import analyze_with_ai
+from project_intelligence_ai import analyze_with_ai, _document_chunks
+from ai.preflight import build_semantic_call_plan
 from aipp_authority import proposal_id, signing_message, verify_signature
 
 app = Flask(__name__)
@@ -481,6 +482,105 @@ def status():
             }
         ), 500
 
+
+
+@app.get("/api/preflight")
+def semantic_preflight():
+    """Read-only Drive content preflight. Never invokes an AI provider or writes to Drive."""
+    auth_error = _require_runtime_token()
+    if auth_error:
+        return auth_error
+
+    semantic_enabled = os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    provider_keys = {
+        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
+        "openrouter": bool(os.environ.get("OPENROUTER_API_KEY", "").strip()),
+        "claude": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
+    }
+    models = [
+        item for item in DEFAULT_MODELS
+        if provider_keys.get(item.provider, False)
+    ]
+    model_candidates = [
+        {"provider": item.provider, "model": item.model}
+        for item in models
+    ]
+
+    try:
+        token = get_access_token()
+        workspaces = []
+        for label, env_name in (
+            ("AIPP", "GDRIVE_FOLDER_ID"),
+            ("NOPPA", "NOPPA_GDRIVE_FOLDER_ID"),
+        ):
+            folder_id = os.environ.get(env_name, "").strip()
+            if not folder_id:
+                workspaces.append({
+                    "workspace": label,
+                    "status": "NOT_CONFIGURED",
+                    "documents_read": 0,
+                    "chunk_count": 0,
+                    "plan": build_semantic_call_plan(0, len(models)),
+                })
+                continue
+
+            files = list_workspace_tree(token, folder_id)
+            _, documents, drive_scan = discover_task_candidates(
+                token, folder_id, True, files, _workspace_scan_cache(folder_id)
+            )
+            chunk_count = len(_document_chunks(documents))
+            plan = build_semantic_call_plan(chunk_count, len(models))
+            workspaces.append({
+                "workspace": label,
+                "status": "READY" if documents else "NO_READABLE_DOCUMENTS",
+                "files_scanned": drive_scan.get("files_scanned", len(files)),
+                "documents_read": drive_scan.get("documents_read", len(documents)),
+                "documents_unreadable": drive_scan.get("documents_unreadable", 0),
+                "chunk_count": chunk_count,
+                "plan": plan,
+            })
+
+        total_calls = sum(item["plan"]["logical_model_calls"] for item in workspaces)
+        total_attempts = sum(item["plan"]["provider_attempt_upper_bound"] for item in workspaces)
+        return jsonify({
+            "ok": True,
+            "status": (
+                "SEMANTIC_DISABLED" if not semantic_enabled else
+                "NO_PROVIDER_CONFIGURED" if not models else "PREFLIGHT_READY"
+            ),
+            "mode": "READ_ONLY_DRIVE_CONTENT_PREFLIGHT",
+            "semantic_analysis_enabled": semantic_enabled,
+            "provider_candidates": model_candidates,
+            "max_http_attempts_per_model": 3,
+            "workspaces": workspaces,
+            "totals": {
+                "logical_model_calls": total_calls,
+                "provider_attempt_upper_bound": total_attempts,
+            },
+            "ai_provider_requests_sent": 0,
+            "drive_writes_performed": False,
+            "document_content_persisted": False,
+            "note": (
+                "Drive documents were read to calculate exact chunk counts. "
+                "No AI provider was called; source text remains in process RAM only."
+            ),
+        })
+    except Exception as exc:
+        print(
+            f"AIPP_PREFLIGHT_FAILED type={type(exc).__name__} "
+            f"message={str(exc)[:300]}",
+            flush=True,
+        )
+        return jsonify({
+            "ok": False,
+            "status": "PREFLIGHT_FAILED",
+            "ai_provider_requests_sent": 0,
+            "drive_writes_performed": False,
+            "error": str(exc)[:300],
+        }), 500
 
 
 @app.get("/api/diagnostics")
