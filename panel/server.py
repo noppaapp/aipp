@@ -161,6 +161,7 @@ def status():
     try:
         return jsonify(runtime_request('/api/status'))
     except Exception as exc:
+        app.logger.exception("PANEL_STATUS_PROXY_FAILED")
         return jsonify({'ok': False, 'error': str(exc)}), 502
 
 
