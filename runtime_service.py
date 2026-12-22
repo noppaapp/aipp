@@ -741,7 +741,7 @@ def diagnostics():
         "semantic_analysis_enabled": os.environ.get("AIPP_SEMANTIC_ANALYSIS", "").strip().lower() in {"1", "true", "yes", "on"},
         "providers": providers,
         "configured_provider_count": sum(providers.values()),
-        "fallback_order": ["gemini", "groq", "openrouter", "claude"],
+        "fallback_order": ["groq", "openrouter", "gemini", "claude"],
         "aipp_drive_configured": bool(os.environ.get("GDRIVE_FOLDER_ID", "").strip()),
         "noppa_drive_configured": bool(os.environ.get("NOPPA_GDRIVE_FOLDER_ID", "").strip()),
         "authority_gate_configured": bool(os.environ.get("AIPP_AUTHORITY_PUBKEY", "").strip()),
