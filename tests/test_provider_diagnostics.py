@@ -21,6 +21,7 @@ def test_diagnostics_reports_only_provider_presence(monkeypatch):
         "gemini": True, "groq": False, "openrouter": True, "claude": False
     }
     assert data["configured_provider_count"] == 2
+    assert data["fallback_order"] == ["groq", "openrouter", "gemini", "claude"]
     assert data["semantic_analysis_enabled"] is True
     assert data["noppa_drive_configured"] is True
     serialized = response.get_data(as_text=True)
